@@ -1,11 +1,11 @@
 # Fareflare API and browser-worker runtime dependencies.
-boto3==1.43.127
-fastapi==0.162.2
+boto3==1.44.10
+fastapi==0.165.0
 httpx==0.28.1
 mcp==2.3.0
 protobuf==7.36.2
 uvicorn==0.54.0
-selenium==4.52.0
+selenium==4.54.0
 webauthn==3.0.1
 mangum==0.22.0
 awslambdaric==4.2.3
