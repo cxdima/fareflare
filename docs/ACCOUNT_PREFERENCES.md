@@ -125,9 +125,11 @@ Templates are text, not programs. There are no conditions, loops, calculations o
 When a price check cannot finish, Fareflare keeps trying and shows a short, plain note on the flight. It never sends an error message on its own. Turning on **Technical details** (`diagnostics`) is for developers and integrators:
 
 - flights in the dashboard and the Telegram bot also show the failure code and the number of consecutive failed checks;
-- Telegram sends one notice when checks have failed five times in a row or have stopped, and one when a price is recorded again.
+- Telegram sends a warning after five failed checks in a row. The reason and code describe the latest check. The notice also shows when the last price was recorded, if there is one.
+- Every verified price enters history and can trigger an alert immediately. After a warning, Telegram waits for two successful checks in a row to announce recovery. A single price between two stretches of failures keeps the same warning open.
+- If a flight stops, Telegram sends a notice right away. After you restart checks, the first verified price confirms recovery.
 
-Muting, pausing a flight or turning the setting off drops pending notices rather than holding them. The setting can be turned off from the bot's `/settings`. The API always reports `last_error` and `collection_failures` on a monitor, whatever this preference says.
+Fareflare drops a pending notice if its status has changed, the flight is paused or muted, or you turn off the setting. You can turn it off from the bot's `/settings`. The API always reports `last_error` and `collection_failures` on a monitor, whatever this preference says.
 
 ## API and MCP contract
 

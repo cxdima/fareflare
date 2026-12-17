@@ -78,6 +78,7 @@ _FAILURE_MEANING = {
     "login_required": "Google asked for a sign-in",
     "challenge": "Google asked for a human check",
     "timeout": "the page took too long to load",
+    "flights_home": "Google Flights showed its home page instead of the trip",
     "provider_error": "Google Flights showed an error page",
     "browser_start_failed": "the browser could not start",
     "browser_failed": "the browser stopped unexpectedly",
@@ -650,10 +651,15 @@ def collection_notice(
         count = f"The last {attempts} checks" if type(attempts) is int else "Recent checks"
         title = "⚠️ Price checks are failing"
         body = [
-            f"{count} could not finish because {failure_meaning(code)}.",
-            "Fareflare keeps retrying automatically; your last recorded price is unchanged.",
-            f"Diagnostic code: {code}",
+            f"{count} could not finish.",
+            f"The latest check failed because {failure_meaning(code)}.",
+            "Fareflare will try again automatically.",
         ]
+        latest = monitor.get("latest")
+        if latest and type(latest.get("observed_at")) is int:
+            stamp = observed_time(latest["observed_at"], preferences, zone_label=False)
+            body.append(f"Last verified price recorded at {stamp}.")
+        body.append(f"Diagnostic code: {code}")
     footer = "You receive this because diagnostic notices are on in Account settings."
     lines: Lines = (
         (Run(title, bold=True),),

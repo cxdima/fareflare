@@ -803,9 +803,9 @@ def test_diagnostic_notices_use_plain_words_and_name_the_code_once():
         "https://fareflare.example",
     )
     assert failing.text.split("\n")[:2] == ["⚠️ Price checks are failing", "DEN → DFW · 01/10/2027"]
-    assert "The last 5 checks could not finish because the page took too long to load." in (
-        failing.text
-    )
+    assert "The last 5 checks could not finish." in failing.text
+    assert "The latest check failed because the page took too long to load." in failing.text
+    assert "Last verified price recorded at 11/06/2026 8:00 AM UTC." in failing.text
     assert failing.text.count("timeout") == 1 and "diagnostic notices are on" in failing.text
     assert failing.reply_markup["inline_keyboard"][0][0]["text"] == "Open Fareflare"
     google = collection_notice(
@@ -813,7 +813,14 @@ def test_diagnostic_notices_use_plain_words_and_name_the_code_once():
         flight,
         Preferences(),
     )
-    assert "could not finish because Google Flights showed an error page." in google.text
+    assert "The latest check failed because Google Flights showed an error page." in google.text
+    home = collection_notice(
+        {"kind": "collection_failing", "code": "flights_home", "failures": 5},
+        monitor("1429", None, None),
+        Preferences(),
+    )
+    assert "Google Flights showed its home page instead of the trip" in home.text
+    assert "Last verified price" not in home.text
     blocked = collection_notice(
         {"kind": "collection_blocked", "code": "unsupported_itinerary", "failures": 1},
         flight,
@@ -830,7 +837,8 @@ def test_diagnostic_notices_use_plain_words_and_name_the_code_once():
         flight,
         Preferences(),
     )
-    assert "Recent checks could not finish because the fare could not be verified." in unknown.text
+    assert "Recent checks could not finish." in unknown.text
+    assert "The latest check failed because the fare could not be verified." in unknown.text
     for message in (failing, blocked, recovered, unknown):
         message.payload()
         Markup(message.html)

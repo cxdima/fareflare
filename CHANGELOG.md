@@ -46,6 +46,16 @@ Notable changes to Fareflare. The format follows
 
 ### Fixed
 
+- **Price checks recognize the Google Flights home page.** Google can show
+  its home page at a valid booking address. Fareflare gives the page time to
+  settle, then reopens the verified link once unless Google also refused the
+  previous check. A persistent home page is reported as `flights_home`.
+  A human check ends the run and gives Google five minutes
+  without new checks across the installation. Alerts still go out during the pause.
+- **One recovery notice for a sustained recovery.** Fareflare records each
+  verified price immediately. After five consecutive failures it waits for
+  two consecutive prices before announcing recovery. A diagnostic warning
+  explains the most recent failure and says when the last price was verified.
 - **Flights found by searching a city can be watched.** A selected flight whose
   Google Flights search named a city ("Denver to Dallas"), a wider area or several
   airports was refused as an unsupported link, because only a search for the flight's

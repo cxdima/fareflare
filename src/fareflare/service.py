@@ -21,6 +21,7 @@ from fareflare.contracts import (
     ObservedOffer,
     PriceProvider,
     Reading,
+    RetryAwareProvider,
     SliceTimes,
 )
 from fareflare.domain import AlertPolicy, evaluate
@@ -34,14 +35,23 @@ from fareflare.switches import switches
 from fareflare.webhooks import WebhookRegistry, WebhookTransport
 
 log = logging.getLogger(__name__)
-# A burst of early retries is normal; only a sustained run is worth a notice.
+# A burst of early retries is normal. Only a sustained run is worth a notice.
 FAILURE_NOTICE_THRESHOLD = 5
+_NOTICE_STATUS = {
+    "collection_failing": "retrying",
+    "collection_blocked": "blocked",
+    "collection_recovered": "ready",
+}
 _NOTICE_LIFETIME = 2 * 86400
 _NOTICE_ATTEMPTS = 3
 _MAX_NOTICES = 50
 _CLOCK = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 # How long one check may hold a flight before its result is no longer accepted.
 LEASE_SECONDS = 120
+# Google challenges the worker's traffic, which all flights share. Ending
+# one batch alone lets the next scheduled run ask again just a minute later.
+CHALLENGE_PAUSE_SECONDS = 5 * 60
+_CHALLENGE_KEY = "collection:google-challenge"
 # Where a target lives. Only collecting targets are checked: idle ones have no active
 # watcher, blocked ones wait for Retry collection and expired ones have departed.
 COLLECTING, IDLE, BLOCKED, EXPIRED = "targets", "targets_idle", "targets_blocked", "targets_expired"
@@ -95,6 +105,7 @@ class CollectionBatch:
     event_ids: tuple[str, ...]
     # How many collections ended with each failure code, for operators.
     failure_codes: dict[str, int] = field(default_factory=dict)
+    challenge_wait_seconds: int = 0
 
 
 @dataclass(frozen=True)
@@ -487,17 +498,18 @@ class MonitoringService:
             "lease_token": None,
             "lease_until": 0,
         }
-        recovered = (
-            self._collection_notices(
-                self._active_subscribers(reading.target_id),
-                "collection_recovered",
-                None,
-                0,
-                run_id,
-            )
-            if data.pop("failure_noticed", False)
-            else []
-        )
+        # A single price during a long outage is useful immediately, but does
+        # not yet mean checks are reliable. Leave the incident open until the
+        # next success in a row. A manual restart already cleared the failures.
+        recovered = []
+        warned = data.get("failure_noticed")
+        if warned and not target.data.get("failures"):
+            del data["failure_noticed"]
+            watchers = self._active_subscribers(reading.target_id)
+            # Older targets recorded only a boolean, without the recipients.
+            if warned is not True:
+                watchers = [m for m in watchers if m.data["id"] in warned]
+            recovered = self._collection_notices(watchers, "collection_recovered", None, 0, run_id)
         counted_from = self._now() if started is None else started
         self.store.commit(
             [
@@ -546,7 +558,9 @@ class MonitoringService:
             "lease_until": 0,
         }
         notices = []
-        if not failure.retryable or failures == FAILURE_NOTICE_THRESHOLD:
+        if not failure.retryable or (
+            failures == FAILURE_NOTICE_THRESHOLD and not data.get("failure_noticed")
+        ):
             notices = self._collection_notices(
                 subscribers,
                 "collection_failing" if failure.retryable else "collection_blocked",
@@ -555,7 +569,7 @@ class MonitoringService:
                 run_id,
             )
         if notices:
-            data["failure_noticed"] = True
+            data["failure_noticed"] = [notice.data["monitor_id"] for notice in notices]
         partition = COLLECTING if failure.retryable else BLOCKED
         return [target.update(data, partition=partition, due=due), *notices]
 
@@ -617,14 +631,22 @@ class MonitoringService:
                 monitor = self.get_monitor(data["tenant"], data["monitor_id"])
                 wanted = (
                     callable(notify)
+                    and (notice.expires_at is None or notice.expires_at > self._now())
                     and self.preferences(data["tenant"])["diagnostics"]
                     and monitor["status"] in WATCHING
+                    and monitor["collection_status"] == _NOTICE_STATUS.get(data["kind"])
+                    # A price may have ended the original streak while a
+                    # failed delivery waited, followed by a new short streak.
+                    and (
+                        data["kind"] != "collection_failing"
+                        or monitor["collection_failures"] >= FAILURE_NOTICE_THRESHOLD
+                    )
                     and not self.notifications_muted(monitor)
                 )
             except (NotFound, ValueError):
                 monitor, wanted = None, False
             outcome = None
-            if wanted and callable(notify):
+            if wanted and monitor is not None and callable(notify):
                 attempts = data.get("attempts", 0) + 1
                 try:
                     # Lease before I/O so a concurrent worker cannot send it twice.
@@ -634,7 +656,15 @@ class MonitoringService:
                 except Conflict:
                     continue
                 try:
-                    outcome = notify({**data, "monitor": monitor})
+                    # The send may have been retried since the original check.
+                    outcome = notify(
+                        {
+                            **data,
+                            "monitor": monitor,
+                            "code": monitor["last_error"],
+                            "failures": monitor["collection_failures"],
+                        }
+                    )
                 except Exception as error:  # noqa: BLE001 - a sink is a plugin; the notice is retried
                     log.warning("Notice delivery raised: %s", describe_failure(error))
                     outcome = False
@@ -756,6 +786,11 @@ class MonitoringService:
         if switches(self.store)["collection_paused"]:
             return CollectionBatch(counts, (), codes)
         started = self._now()
+        pause = self.store.get(_CHALLENGE_KEY) or Document(_CHALLENGE_KEY, "provider_limits", {})
+        # The schedule can round a flight's due time, never a provider's pause.
+        # Leave waiting flights in order, with no lease or failure charged.
+        if pause.due > started:
+            return CollectionBatch(counts, (), codes, pause.due - started)
         due_by = started + early_seconds
         # Discover one bounded page. Re-querying its head after each collection
         # can return the same stale GSI row and starve other due targets.
@@ -813,7 +848,10 @@ class MonitoringService:
                 counts["skipped"] += 1
                 continue
             try:
-                reading = provider.collect(leased["spec"])
+                if leased.get("last_error") and isinstance(provider, RetryAwareProvider):
+                    reading = provider.collect_retry(leased["spec"], leased["last_error"])
+                else:
+                    reading = provider.collect(leased["spec"])
                 if reading.target_id != leased["spec"]["id"]:
                     raise ValueError("Provider returned a different itinerary")
                 self.record(reading, token, lease_token=token, started=started)
@@ -826,6 +864,13 @@ class MonitoringService:
                     # A fault outside the expected vocabulary is a defect worth finding.
                     log.warning("Unexpected collection error: %s", describe_failure(exc))
                     failure = CollectionFailure("collection_failed")
+                if failure.code == "challenge":
+                    # Keep this separate from settling the lease. If another worker
+                    # already wrote a pause, this flight still needs its own retry.
+                    with suppress(Conflict):
+                        self.store.commit(
+                            [pause.update({}, due=self._now() + CHALLENGE_PAUSE_SECONDS)]
+                        )
                 current = self.store.get(target.key)
                 if current and current.data.get("lease_token") == token:
                     # A conflict means another worker already settled this lease.

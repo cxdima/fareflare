@@ -12,6 +12,7 @@ from fareflare import public_browser
 from fareflare.links import import_link
 from fareflare.public_browser import PublicGoogleFlightsProvider
 from fareflare.public_quotes import QuoteUnavailable
+from tests.test_public_browser import FLIGHTS_HOME
 
 
 @pytest.fixture
@@ -271,6 +272,46 @@ def test_search_challenge_after_selection_stops_before_booking_capture(search_br
         "Public search refused code=challenge signal=unusual_traffic phase=search_booking"
         in caplog.text
     )
+
+
+def test_a_search_can_reopen_its_own_link_before_selection(search_browser, monkeypatch):
+    _, target, driver, _, detail, select, _, _ = search_browser
+    body, controls = driver.find_element.return_value.text, driver.find_elements.side_effect
+    monkeypatch.setattr(public_browser.time, "sleep", lambda _: None)
+
+    def load(url):
+        assert url == target["url"]
+        if driver.get.call_count == 1:
+            driver.find_element.return_value.text = FLIGHTS_HOME
+            driver.find_elements.side_effect = lambda *_: []
+        else:
+            driver.find_element.return_value.text = body
+            driver.find_elements.side_effect = controls
+
+    driver.get.side_effect = load
+    reading = PublicGoogleFlightsProvider().collect(target)
+    assert driver.get.call_count == 2 and reading.amount_minor == 19100
+    detail.click.assert_called_once()
+    select.click.assert_called_once()
+
+
+def test_homepage_after_selection_never_replays_a_search_or_accepts_the_row_price(
+    search_browser, caplog
+):
+    data, target, driver, _, _, select, _, _ = search_browser
+
+    def home_after_selection():
+        driver.current_url = data["booking"]["url"]
+        driver.find_element.return_value.text = FLIGHTS_HOME
+
+    select.click.side_effect = home_after_selection
+    with pytest.raises(QuoteUnavailable, match="flights_home"):
+        PublicGoogleFlightsProvider().collect(target)
+    assert "signal=home_page phase=search_booking" in caplog.text
+    assert "private page text" not in caplog.text
+    assert driver.execute_script.call_count == 2
+    driver.get.assert_called_once_with(target["url"])
+    select.click.assert_called_once()
 
 
 def test_a_booking_page_whose_address_does_not_import_is_an_unexpected_page(search_browser, caplog):

@@ -303,7 +303,8 @@ check, the retry of a failed check, the retry of a check whose worker stopped) i
 counted from the start of that run, and a scheduled run takes every flight due
 within half the time until the next run, so each check goes to the run nearest its
 time. On the one-minute schedule a 10-minute flight is checked by every tenth run
-and a failed check is tried again by the fifteenth run after it. The schedule
+and a failed check is due again on the fifteenth run after it. A temporary
+pause after a Google human check can delay a due flight. The schedule
 tells the worker its period in the event it sends (`period_seconds`, from
 `worker_schedule_minutes`); a run started by hand has none and takes only what is
 already due. A flight cannot be checked more often than the worker runs.
@@ -469,19 +470,30 @@ length instead of its text:
 Public browser timeout phase=summary page=selected_flights,booking_options chars=1200
 ```
 
-`selected_flights` without `lowest_total` means the trip rendered and Google
-returned no booking options; `none` with a small length means the page stayed an
-empty shell; `lowest_total` without `cheapest_match` means the layout the
-collector waits for has changed. A failed check is retried after 30 seconds to a
-few minutes, so a run of timeouts delays a price rather than losing it.
+`selected_flights` without `lowest_total` means the trip rendered without a
+usable summary. `none` with a small length can mean an empty shell.
+`lowest_total` without `cheapest_match` means that the booking page did not
+show which offer matched the search. The worker keeps the previous observation
+and schedules the flight for another check in 15 minutes.
+
+Google can render its generic Flights home page at the full booking or search
+address. This used to look like a summary timeout with `page=price_insights`.
+That phrase also appears on valid booking pages. The worker looks for two
+home page headings, waits three seconds and checks again. If both remain,
+it reloads the original validated link once within the same deadline. If Google
+also refused the previous check for that flight, the worker skips this extra
+request. A persistent home page is reported as `flights_home` with `signal=home_page`.
+After selecting a result from a route search it never replays the search or
+uses the result row alone as a quote.
 
 Google Flights often answers a valid link with its own error page: "Oops,
 something went wrong." above a Reload button. Before it was handled it ended
 about one check in four as a `timeout`. The page appears within a second and
 stays, so the collector does not wait it out. It loads the same validated link
 again, at most twice with a one-second pause, and presses nothing on the page.
-`page_reloads` in the worker log line and the `health:worker` record counts those
-loads for the run. A page that still fails is recorded as `provider_error` and
+`page_reloads` in the worker log line and the `health:worker` record counts
+reloads for both the home page and the error page. The two share a ceiling of
+two reloads per check. A persistent error page is recorded as `provider_error` and
 logged as:
 
 ```text
@@ -511,17 +523,28 @@ the same way; to tell a refusal from an outage, open the link in a normal browse
 
 When Google turns the browser away, the check fails as `challenge` (its robot
 check: the `/sorry` page, which arrives as HTTP 429 with a reCAPTCHA, or "unusual
-traffic" on a flights page), `provider_error` (the error page above),
+traffic" on a flights page), `provider_error` or `flights_home` (see above),
 `consent_required` or `login_required`. Nobody can clear these for the worker's
 browser, and they pass by themselves: on 2026-11-16 two flights met a challenge,
 and the same worker environments checked other flights normally a few minutes
 before and after. So a refusal never stops a flight. It is retried like any
 failed check: 15 minutes later, and 15 minutes after each further failure in a
 row. The wait is fixed (`RETRY_SECONDS`) and does not grow. A check whose worker
-stopped before it finished is run again after the same wait. The run
-that met the refusal checks nothing else, and the flights still due wait for the
-next run. Accounts with diagnostic notices hear about it after five failed checks
-in a row, as with any failure, and again when a price is recorded. Only
+stopped before it finished is run again after the same wait. A refusal ends
+collection for that run.
+
+A `challenge` also pauses collection across workers for five minutes
+(`CHALLENGE_PAUSE_SECONDS`). The `due` time on `collection:google-challenge`
+in the `provider_limits` partition survives a cold start. A worker that waits
+reports the remaining `challenge_wait_seconds`. Other flights keep their due
+times and failure counts. The oldest due flight goes first when the pause
+ends. Delivery, event processing and the worker heartbeat continue.
+
+Accounts with diagnostics on get one warning after five consecutive failures
+and a recovery notice after two consecutive verified prices. An isolated
+success still enters history and triggers any price alerts. The target's
+`failure_noticed` field tracks the monitors warned during an incident.
+Older boolean values are accepted without a migration. Only
 `unsupported_itinerary` stops a flight until someone chooses **Retry collection**,
 because checking again cannot change that answer.
 
@@ -532,12 +555,12 @@ fixed labels, never the address or the page:
 Public browser refused code=challenge signal=sorry_page phase=summary elapsed_ms=1840
 ```
 
-`signal` is `sorry_page`, `unusual_traffic`, `consent_page` or `sign_in_page`, and
+`signal` is `sorry_page`, `unusual_traffic`, `home_page`, `consent_page` or `sign_in_page`, and
 `phase` is the collector step that saw it. `elapsed_ms` counts from the start of the
 check, browser start included, so a second or two means Google refused before the
 flight page loaded. Route searches log the same line as `Public search refused`.
-Many refusals in a day mean Google is turning the worker away in general, not that
-a flight is wrong; they show as `challenge` or `provider_error` in the run's
+Many refusals across different flights in a day can indicate trouble reaching
+Google. Look for `challenge`, `flights_home` and `provider_error` in the run's
 `failure_codes`.
 
 In Lambda, Chromium runs with `--no-sandbox` and `--no-zygote` and keeps its

@@ -36,6 +36,8 @@ async function flights(page: Page, items: () => unknown[]) {
 test('a flight says how its price stands against the lowest recorded and when it was checked', async ({
   page,
 }) => {
+  // The observation is 30 minutes before the fixture clock, even late in a long test run.
+  await page.clock.setFixedTime(now * 1000);
   await mock(page);
   await flights(page, () => [
     watched('a', { low_minor: observation.amount_minor }),

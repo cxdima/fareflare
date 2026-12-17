@@ -10,8 +10,14 @@ import pytest
 from fareflare.contracts import RETRY_SECONDS, CollectionFailure, Reading
 from fareflare.public_browser import PublicGoogleFlightsProvider
 from fareflare.public_quotes import QuoteUnavailable
-from fareflare.service import FAILURE_NOTICE_THRESHOLD, LEASE_SECONDS
-from tests.test_public_browser import browser  # noqa: F401
+from fareflare.service import (
+    CHALLENGE_PAUSE_SECONDS,
+    FAILURE_NOTICE_THRESHOLD,
+    LEASE_SECONDS,
+    MonitoringService,
+)
+from fareflare.worker import Worker
+from tests.test_public_browser import FLIGHTS_HOME, browser, pauses  # noqa: F401
 
 SECOND_FLIGHT = json.loads(
     (Path(__file__).parent / "fixtures/selected_two_adults.json").read_text()
@@ -74,9 +80,12 @@ def test_a_run_of_refusals_keeps_the_same_wait_reports_once_and_recovers(
         monitor["target_id"], 30000, "USD", clock[0], "test-fixture"
     )
     assert service.collect_due(provider)["collected"] == 1
-    assert {n["kind"] for n in pending(service)} == {"collection_failing", "collection_recovered"}
+    assert [n["kind"] for n in pending(service)] == ["collection_failing"]
     view = service.get_monitor("alice", monitor["id"])
     assert view["collection_status"] == "ready" and view["collection_failures"] == 0
+    clock[0] = view["next_check_at"]
+    assert service.collect_due(provider)["collected"] == 1
+    assert {n["kind"] for n in pending(service)} == {"collection_failing", "collection_recovered"}
 
 
 @pytest.mark.parametrize("code", sorted(CollectionFailure.REFUSED))
@@ -91,10 +100,91 @@ def test_a_refusal_ends_the_run_but_other_failures_do_not(service, flight_url, c
     refused = refusing(code)
     assert service.collect_due(refused) == {"collected": 0, "failed": 1, "skipped": 0}
     assert refused.collect.call_count == 1
-    # The flight left waiting is checked by the next run.
+    # The flight left waiting is checked by the next run allowed to contact Google.
+    if code == "challenge":
+        clock[0] += CHALLENGE_PAUSE_SECONDS
     assert service.collect_due(refused)["failed"] == 1
     assert refused.collect.call_count == 2
     assert service.collect_due(refused) == {"collected": 0, "failed": 0, "skipped": 0}
+
+
+def test_a_human_check_gives_google_a_break_across_workers_and_flights(service, flight_url, clock):
+    first = service.create_monitor("alice", flight_url, "first-flight")
+    assert service.collect_due(refusing())["failed"] == 1
+    waiting = service.create_monitor("bob", SECOND_FLIGHT, "second-flight")
+    due = target_of(service, waiting).due
+    assert CHALLENGE_PAUSE_SECONDS == 5 * 60
+    clock[0] += CHALLENGE_PAUSE_SECONDS - 1
+    # A fresh process and the scheduler's look-ahead must both honor the pause.
+    restarted = MonitoringService(service.store, lambda: clock[0])
+    provider = Mock()
+    provider.collect.side_effect = lambda target: Reading(
+        target["id"], 32000, "USD", clock[0], "test-fixture"
+    )
+    worker = Worker(restarted, provider)
+    result = worker.tick(max_targets=5, period_seconds=60)
+    assert result["challenge_wait_seconds"] == 1
+    assert result["collected"] == result["failed"] == result["skipped"] == 0
+    assert result["failure_codes"] == {}
+    provider.collect.assert_not_called()
+    assert target_of(service, waiting).due == due
+    assert service.get_monitor("bob", waiting["id"])["collection_failures"] == 0
+    clock[0] += 1
+    result = worker.tick(max_targets=5, period_seconds=60)
+    assert result["collected"] == 1 and result["challenge_wait_seconds"] == 0
+    provider.collect.assert_called_once_with(waiting["target"])
+    assert service.history("alice", first["id"]) == []
+    clock[0] = target_of(service, first).due
+    assert worker.tick()["collected"] == 1
+
+
+def test_repeated_home_pages_do_not_double_traffic_and_success_resets_the_limit(
+    service,
+    clock,
+    browser,  # noqa: F811
+    pauses,  # noqa: F811
+):
+    driver, _, target = browser
+    monitor = service.create_monitor("alice", target["url"], "repeated-home")
+    body = driver.find_element.return_value
+    complete, body.text = body.text, FLIGHTS_HOME
+
+    def tick():
+        worker = Worker(service, PublicGoogleFlightsProvider(clock=lambda: clock[0]))
+        result = worker.tick()
+        clock[0] = target_of(service, monitor).due
+        return result
+
+    assert tick()["page_reloads"] == 1
+    for _ in range(2):
+        result = tick()
+        assert result["failure_codes"] == {"flights_home": 1}
+        assert result["page_reloads"] == 0
+    assert driver.get.call_count == 4
+    assert service.history("alice", monitor["id"]) == []
+    body.text = complete
+    assert tick()["collected"] == 1
+    body.text = FLIGHTS_HOME
+    assert tick()["page_reloads"] == 1
+    assert driver.get.call_count == 7
+    assert len(service.history("alice", monitor["id"])) == 1
+
+
+def test_after_a_challenge_a_home_page_gets_no_extra_request(
+    service,
+    clock,
+    browser,  # noqa: F811
+    pauses,  # noqa: F811
+):
+    driver, _, target = browser
+    monitor = service.create_monitor("alice", target["url"], "challenge-home")
+    service.collect_due(refusing("challenge"))
+    clock[0] = target_of(service, monitor).due
+    driver.find_element.return_value.text = FLIGHTS_HOME
+    batch = service.collect_batch(PublicGoogleFlightsProvider(), limit=1)
+    assert batch.failure_codes == {"flights_home": 1}
+    driver.get.assert_called_once_with(target["url"])
+    driver.find_elements.assert_not_called()
 
 
 @pytest.mark.parametrize("code", sorted(CollectionFailure.CODES - CollectionFailure.BLOCKING))

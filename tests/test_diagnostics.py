@@ -87,22 +87,137 @@ def test_a_sustained_run_of_failures_queues_one_notice_then_one_recovery(
     assert service.deliver_notices(sink) == 0 and len(sink.notices) == 1
 
     assert succeed(service, monitor, clock)["collected"] == 1
+    assert service.get_monitor("alice", monitor["id"])["collection_failures"] == 0
+    assert pending(service) == []
+    # Confirm the recovery on the next scheduled check, without delaying the price.
+    clock[0] += monitor["interval_seconds"]
+    succeed(service, monitor, clock, amount=29000)
     recovered = pending(service)
     assert [(n["tenant"], n["kind"]) for n in recovered] == [("alice", "collection_recovered")]
-    assert service.get_monitor("alice", monitor["id"])["collection_failures"] == 0
-    # A later ordinary success has nothing to announce.
-    clock[0] += 3700
-    succeed(service, monitor, clock, amount=29000)
+    clock[0] += monitor["interval_seconds"]
+    succeed(service, monitor, clock)
     assert len(pending(service)) == 1
+
+
+def test_isolated_prices_during_an_outage_do_not_repeat_notices(service, flight_url, clock):
+    service.set_preferences("alice", diagnostics=True)
+    monitor = service.create_monitor("alice", flight_url, "intermittent-prices")
+    sink = Recorder()
+    fail(service, clock, times=FAILURE_NOTICE_THRESHOLD - 1)
+    fail(service, clock, code="challenge")
+    assert service.deliver_notices(sink) == 1
+    assert sink.notices[0]["code"] == "challenge"
+    # Another watcher joining mid-incident should not get someone else's recovery.
+    service.set_preferences("bob", diagnostics=True)
+    service.create_monitor("bob", flight_url, "new-watcher")
+    for amount in (30000, 29000):
+        assert succeed(service, monitor, clock, amount)["collected"] == 1
+        view = service.get_monitor("alice", monitor["id"])
+        assert view["latest"]["amount_minor"] == amount
+        assert view["collection_status"] == "ready"
+        assert view["next_check_at"] == clock[0] + view["interval_seconds"]
+        clock[0] = view["next_check_at"]
+        fail(service, clock, times=FAILURE_NOTICE_THRESHOLD + 1)
+        assert pending(service) == []
+    assert succeed(service, monitor, clock)["collected"] == 1
+    clock[0] += monitor["interval_seconds"]
+    assert succeed(service, monitor, clock)["collected"] == 1
+    assert service.deliver_notices(sink) == 1
+    assert [(n["tenant"], n["kind"]) for n in sink.notices] == [
+        ("alice", "collection_failing"),
+        ("alice", "collection_recovered"),
+    ]
+    clock[0] += monitor["interval_seconds"]
+    fail(service, clock, times=FAILURE_NOTICE_THRESHOLD)
+    assert {n["tenant"] for n in pending(service)} == {"alice", "bob"}
+
+
+def test_delayed_diagnostic_delivery_never_reports_an_obsolete_state(service, flight_url, clock):
+    service.set_preferences("alice", diagnostics=True)
+    monitor = service.create_monitor("alice", flight_url, "stale-notice")
+    sink = Recorder(outcome=False)
+    fail(service, clock, times=FAILURE_NOTICE_THRESHOLD)
+    assert service.deliver_notices(sink) == 0
+    assert len(sink.notices) == 1
+    clock[0] += 301
+    succeed(service, monitor, clock)
+    assert service.deliver_notices(sink) == 0
+    assert len(sink.notices) == 1 and pending(service) == []
+    clock[0] += monitor["interval_seconds"]
+    succeed(service, monitor, clock)
+    clock[0] += monitor["interval_seconds"]
+    fail(service, clock)
+    assert service.deliver_notices(sink) == 0
+    assert len(sink.notices) == 1 and pending(service) == []
+
+
+def test_a_delayed_warning_reports_the_current_streak_or_drops_it(service, flight_url, clock):
+    service.set_preferences("alice", diagnostics=True)
+    monitor = service.create_monitor("alice", flight_url, "fresh-notice")
+    sink = Recorder(outcome=False)
+    fail(service, clock, times=FAILURE_NOTICE_THRESHOLD)
+    fail(service, clock, code="flights_home")
+    assert service.deliver_notices(sink) == 0
+    assert [(n["failures"], n["code"]) for n in sink.notices] == [
+        (FAILURE_NOTICE_THRESHOLD + 1, "flights_home")
+    ]
+    succeed(service, monitor, clock)
+    clock[0] += monitor["interval_seconds"]
+    fail(service, clock)
+    sink.outcome = True
+    assert service.deliver_notices(sink) == 0
+    assert len(sink.notices) == 1 and pending(service) == []
+
+
+def test_expired_notice_is_dropped_even_before_database_cleanup(service, flight_url, clock):
+    service.set_preferences("alice", diagnostics=True)
+    service.create_monitor("alice", flight_url, "old-notice")
+    fail(service, clock, times=FAILURE_NOTICE_THRESHOLD)
+    clock[0] = service.store.query("notices_pending")[0].expires_at
+    sink = Recorder()
+    assert service.deliver_notices(sink) == 0
+    assert sink.notices == [] and pending(service) == []
 
 
 def test_a_blocked_check_is_reported_immediately(service, flight_url, clock):
     service.set_preferences("alice", diagnostics=True)
-    service.create_monitor("alice", flight_url, "blocked-check")
+    monitor = service.create_monitor("alice", flight_url, "blocked-check")
     fail(service, clock, code="unsupported_itinerary")
     assert [(n["kind"], n["code"], n["failures"]) for n in pending(service)] == [
         ("collection_blocked", "unsupported_itinerary", 1)
     ]
+    assert service.deliver_notices(Recorder()) == 1
+    service.retry_collection("alice", monitor["id"])
+    succeed(service, monitor, clock)
+    assert [n["kind"] for n in pending(service)] == ["collection_recovered"]
+
+
+def test_an_outage_in_progress_at_upgrade_still_recovers(service, flight_url, clock):
+    service.set_preferences("alice", diagnostics=True)
+    monitor = service.create_monitor("alice", flight_url, "already-failing")
+    fail(service, clock, times=FAILURE_NOTICE_THRESHOLD)
+    assert service.deliver_notices(Recorder()) == 1
+    target = service.store.get("target:" + monitor["target_id"])
+    service.store.commit([target.update({**target.data, "failure_noticed": True})])
+    succeed(service, monitor, clock)
+    assert pending(service) == []
+    clock[0] += monitor["interval_seconds"]
+    succeed(service, monitor, clock)
+    assert [n["kind"] for n in pending(service)] == ["collection_recovered"]
+    assert "failure_noticed" not in service.store.get(target.key).data
+
+
+def test_a_challenge_pause_does_not_stop_alert_delivery(service, flight_url, clock):
+    monitor = service.create_monitor("alice", flight_url, "send-while-waiting")
+    succeed(service, monitor, clock)
+    clock[0] += monitor["interval_seconds"]
+    provider = Mock()
+    provider.collect.side_effect = CollectionFailure("challenge")
+    assert service.collect_due(provider)["failed"] == 1
+    result = Worker(service, provider, Recorder()).tick()
+    assert result["challenge_wait_seconds"] > 0
+    assert result["events_processed"] == result["alerts_sent"] == 1
+    provider.collect.assert_called_once()
 
 
 def test_notices_respect_later_opt_out_muting_and_paused_flights(service, flight_url, clock):

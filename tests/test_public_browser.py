@@ -247,6 +247,14 @@ ERROR_PAGE = (
     "Location\u200bUnited States\nCurrency\u200bUSD\nPrivacy\nTerms"
 )
 
+# Google can keep the booking URL and render its generic Flights landing page.
+FLIGHTS_HOME = (
+    "Flights\nOne way\nEconomy\nSearch\n"
+    "Find and book cheap flights worldwide and track prices\n"
+    "Find cheap flights to anywhere\nKnow when to book with price insights\n"
+    "Explore flights\nprivate page text"
+)
+
 
 @pytest.fixture
 def pauses(monkeypatch):
@@ -265,6 +273,92 @@ def show_in_turn(driver, *bodies):
         driver.find_element.return_value.text = next(shown, complete)
 
     driver.get.side_effect = load
+
+
+def test_a_persistent_homepage_gets_one_retry_of_the_validated_booking_link(browser, pauses):
+    driver, _, target = browser
+    show_in_turn(driver, FLIGHTS_HOME)
+    with PublicGoogleFlightsProvider().batch() as batch:
+        reading = batch.collect(target)
+        assert batch.page_reloads == 1
+    assert reading.amount_minor == 30900 and reading.evidence.eligibility_verified
+    assert [call.args for call in driver.get.call_args_list] == [(target["url"],)] * 2
+    assert len(pauses) == 1
+    driver.find_elements.return_value[0].click.assert_called_once()
+
+
+def test_a_homepage_is_not_a_price_or_a_slow_booking_page(browser, pauses, caplog):
+    driver, _, target = browser
+    driver.find_element.return_value.text = FLIGHTS_HOME
+    with pytest.raises(QuoteUnavailable) as error:
+        PublicGoogleFlightsProvider().collect(target)
+    assert error.value.code == "flights_home" and error.value.retryable
+    assert "signal=home_page phase=summary" in caplog.text
+    assert "private" not in caplog.text and "google.com" not in caplog.text
+    assert driver.get.call_count == 2
+    driver.find_elements.assert_not_called()
+    driver.execute_script.assert_not_called()
+    driver.quit.assert_called_once()
+
+
+def test_a_homepage_that_finishes_loading_needs_no_second_request(browser, monkeypatch):
+    driver, _, target = browser
+    body = driver.find_element.return_value
+    complete, body.text = body.text, FLIGHTS_HOME
+    monkeypatch.setattr(public_browser.time, "sleep", lambda _: setattr(body, "text", complete))
+    assert PublicGoogleFlightsProvider().collect(target).amount_minor == 30900
+    driver.get.assert_called_once_with(target["url"])
+
+
+@pytest.mark.parametrize("body", [FLIGHTS_HOME, ERROR_PAGE])
+def test_a_human_check_while_waiting_to_reload_is_never_retried(browser, monkeypatch, body):
+    driver, _, target = browser
+    driver.find_element.return_value.text = body
+    monkeypatch.setattr(
+        public_browser.time,
+        "sleep",
+        lambda _: setattr(driver.find_element.return_value, "text", "Unusual traffic"),
+    )
+    with pytest.raises(QuoteUnavailable, match="challenge"):
+        PublicGoogleFlightsProvider().collect(target)
+    driver.get.assert_called_once_with(target["url"])
+    driver.find_elements.assert_not_called()
+    driver.quit.assert_called_once()
+
+
+def test_a_homepage_retry_must_still_verify_the_selected_flight(browser, pauses):
+    driver, _, target = browser
+    show_in_turn(driver, FLIGHTS_HOME)
+    driver.execute_script.return_value["flight_numbers"] = ["UA 9999"]
+    with pytest.raises(QuoteUnavailable, match="flight_identity_mismatch"):
+        PublicGoogleFlightsProvider().collect(target)
+    assert driver.get.call_count == 2
+
+
+def test_a_missing_eligibility_marker_never_qualifies_as_a_homepage(browser, pauses):
+    driver, _, target = browser
+    driver.find_element.return_value.text = (
+        "Selected flights\nBooking options\nLowest total price\nPrice insights\n$120"
+    )
+    with pytest.raises(QuoteUnavailable, match="timeout"):
+        PublicGoogleFlightsProvider().collect(target)
+    driver.get.assert_called_once_with(target["url"])
+    driver.find_elements.assert_not_called()
+    assert pauses == []
+
+
+def test_a_homepage_reload_must_fit_in_the_original_budget(browser, monkeypatch):
+    driver, _, target = browser
+    clock = [0.0]
+    monkeypatch.setattr(public_browser.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(public_browser.time, "sleep", lambda n: clock.__setitem__(0, clock[0] + n))
+    driver.get.side_effect = lambda _: clock.__setitem__(0, 99.0)
+    driver.find_element.return_value.text = FLIGHTS_HOME
+    with pytest.raises(QuoteUnavailable, match="timeout"):
+        PublicGoogleFlightsProvider().collect(target)
+    assert clock[0] == 100
+    driver.get.assert_called_once_with(target["url"])
+    driver.quit.assert_called_once()
 
 
 @pytest.mark.parametrize("errors", [1, 2])

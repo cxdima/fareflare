@@ -8,6 +8,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from contextlib import ExitStack, contextmanager, suppress
+from enum import Enum, auto
 from typing import Literal, TypeVar
 from urllib.parse import urlsplit
 
@@ -98,11 +99,22 @@ _GOOGLE_ERROR = "something went wrong"
 _ERROR_PAGE_RELOADS = 2
 
 
-class _ErrorPage:
-    """What a wait returns when Google's error page is showing."""
+class _Fallback(Enum):
+    ERROR = auto()
+    HOME = auto()
 
 
-_ERROR_PAGE = _ErrorPage()
+def _home_page(text: str) -> bool:
+    # The location can still be /booking with the exact itinerary token.
+    # "Price insights" alone is common to both the landing and booking pages.
+    text = " ".join(text.lower().split())
+    return (
+        "find and book cheap flights worldwide and track prices" in text
+        and "find cheap flights to anywhere" in text
+        and "selected flights" not in text
+        and "booking options" not in text
+        and "results returned" not in text
+    )
 
 
 # Scope prices to the summary and the explicit eligibility marker. In particular,
@@ -243,6 +255,21 @@ def _check_page(driver) -> None:
         raise QuoteUnavailable("unexpected_page")
 
 
+def _checked_body(browser: WebDriver) -> str:
+    _check_page(browser)
+    text = browser.find_element(By.TAG_NAME, "body").text
+    _check_text(text)
+    return text
+
+
+def _booking_ready(text: str) -> bool:
+    # Insights and unrelated offers can still be loading after the selected fare.
+    normalized = " ".join(text.split())
+    return (
+        "Lowest total price" in normalized and "Cheapest option matching your search" in normalized
+    )
+
+
 class _CollectionDeadline:
     """Keep all page waits within the collector's 120-second durable lease."""
 
@@ -271,30 +298,39 @@ def _opened[Shown](
     driver: WebDriver,
     target: dict,
     deadline: _CollectionDeadline,
-    ready: Callable[[WebDriver], Shown | Literal[False]],
+    ready: Callable[[WebDriver, str], Shown | Literal[False]],
 ) -> Shown:
     """Wait for a link that was just loaded to show what ``ready`` looks for.
 
-    When Google shows its error page instead, load the same validated link again,
-    at most twice and within the collection's deadline. Nothing on the error page
-    is clicked, and a page that keeps failing is reported as ``provider_error``
-    straight away instead of as a timeout 25 seconds later.
+    Only the original validated link can be requested again. Allow one reload
+    for an isolated home page and at most two overall for error pages. Recheck
+    after the pause: a trip can finish loading or a refusal can appear.
     """
 
-    def settled(browser: WebDriver) -> Shown | _ErrorPage | Literal[False]:
-        if result := ready(browser):
+    def settled(browser: WebDriver) -> Shown | _Fallback | Literal[False]:
+        text = _checked_body(browser)
+        if result := ready(browser, text):
             return result
-        text = browser.find_element(By.TAG_NAME, "body").text
-        return _GOOGLE_ERROR in text.lower() and _ERROR_PAGE
+        if _home_page(text):
+            return _Fallback.HOME
+        return _GOOGLE_ERROR in text.lower() and _Fallback.ERROR
 
     reloads = 0
-    while isinstance(result := deadline.wait(driver, settled), _ErrorPage):
-        if reloads == _ERROR_PAGE_RELOADS:
+    while isinstance(result := deadline.wait(driver, settled), _Fallback):
+        if result is _Fallback.ERROR and reloads == _ERROR_PAGE_RELOADS:
             log.warning("Public browser provider error page reloads=%d", reloads)
             raise QuoteUnavailable("provider_error")
+        time.sleep(deadline.remaining(3 if result is _Fallback.HOME else 1))
+        deadline.remaining()
+        confirmed = settled(driver)
+        if confirmed and not isinstance(confirmed, _Fallback):
+            return confirmed
+        if confirmed is not result:
+            continue
+        if result is _Fallback.HOME and (reloads or not batch.allow_home_reload):
+            raise _Refused("flights_home", "home_page")
         reloads += 1
         batch.page_reloads += 1
-        time.sleep(deadline.remaining(1))
         driver.set_page_load_timeout(deadline.remaining(35))
         driver.get(target["url"])
     return result
@@ -344,6 +380,10 @@ class PublicGoogleFlightsProvider:
         with self.batch() as batch:
             return batch.collect(target)
 
+    def collect_retry(self, target: dict, last_error: str) -> Reading:
+        with self.batch() as batch:
+            return batch.collect_retry(target, last_error)
+
     @contextmanager
     def batch(self):
         """Lazily reuse Chrome for at most 20 sequential, verified collections."""
@@ -370,16 +410,10 @@ class PublicGoogleFlightsProvider:
             phase = "navigation"
             driver = batch.load(driver, target, deadline)
 
-            def ready(browser):
+            def ready(_browser, text):
                 nonlocal shown
-                _check_page(browser)
-                text = shown = browser.find_element(By.TAG_NAME, "body").text
-                _check_text(text)
-                # Insights and unrelated offers can still be loading after
-                # the selected fare is ready. Validate that fare below.
-                return (
-                    "Lowest total price" in text and "Cheapest option matching your search" in text
-                )
+                shown = text
+                return _booking_ready(text)
 
             phase = "summary"
             _opened(batch, driver, target, deadline, ready)
@@ -469,9 +503,7 @@ class PublicGoogleFlightsProvider:
             ) -> _WaitResult:
                 return deadline.wait(driver, condition)
 
-            def page_ready(browser):
-                _check_page(browser)
-                _check_text(browser.find_element(By.TAG_NAME, "body").text)
+            def page_ready(browser, _text):
                 return [
                     button
                     for button in browser.find_elements(
@@ -498,7 +530,7 @@ class PublicGoogleFlightsProvider:
 
             def complete_results(browser):
                 nonlocal expansions
-                page_ready(browser)
+                _checked_body(browser)
                 driver.set_script_timeout(deadline.remaining(10))
                 evidence = SearchPageEvidence(**browser.execute_script(_SEARCH_SNAPSHOT, currency))
                 if evidence.more_results:
@@ -565,12 +597,11 @@ class PublicGoogleFlightsProvider:
             phase = "search_booking"
 
             def booking_ready(browser):
-                _check_page(browser)
-                body = browser.find_element(By.TAG_NAME, "body").text
-                _check_text(body)
-                return (
-                    "Lowest total price" in body and "Cheapest option matching your search" in body
-                )
+                body = _checked_body(browser)
+                if _home_page(body):
+                    # Reopening a route link would lose the verified selection.
+                    raise _Refused("flights_home", "home_page")
+                return _booking_ready(body)
 
             wait_for(booking_ready)
             selected = _landed(driver.current_url)
@@ -643,11 +674,21 @@ class _BrowserBatch:
         self.browser_reuses = 0
         self.browser_restarts = 0
         self.page_reloads = 0
+        self.allow_home_reload = True
 
     def collect(self, target: dict) -> Reading:
+        return self._attempt(target, allow_home_reload=True)
+
+    def collect_retry(self, target: dict, last_error: str) -> Reading:
+        # An isolated home page can be transient. Don't double the traffic
+        # when Google has also turned the previous scheduled check away.
+        return self._attempt(target, allow_home_reload=last_error not in QuoteUnavailable.REFUSED)
+
+    def _attempt(self, target: dict, *, allow_home_reload: bool) -> Reading:
         if self._closed or self._attempts >= 20:
             raise ValueError("Browser batch is closed or exhausted")
         self._attempts += 1
+        self.allow_home_reload = allow_home_reload
         try:
             return self.provider._collect(target, self)
         except BaseException:

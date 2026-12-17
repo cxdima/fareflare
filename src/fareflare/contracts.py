@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 # The schedule of price checks. A flight is checked every CHECK_INTERVAL_SECONDS when
 # its request names no interval; that is also the shortest interval an installation
@@ -137,6 +137,13 @@ class PriceProvider(Protocol):
     def collect(self, target: dict) -> Reading: ...
 
 
+@runtime_checkable
+class RetryAwareProvider(PriceProvider, Protocol):
+    """A provider that can limit extra requests after an unsuccessful check."""
+
+    def collect_retry(self, target: dict, last_error: str) -> Reading: ...
+
+
 class DeliverySink(Protocol):
     """send must finish within the 60-second delivery lease; use bounded I/O."""
 
@@ -152,10 +159,12 @@ class CollectionFailure(ValueError):
     BLOCKING = frozenset({UNREADABLE})
     # Google turned the anonymous browser away: its robot check, its error page (the
     # booking options answered with an internal error while a normal browser gets
-    # fares), a consent page or a sign-in page. Nobody can clear these for the worker's
-    # browser and they pass by themselves, so they are retried like any failure. The
-    # run that meets one checks nothing else: asking again at once gets the same answer.
-    REFUSED = frozenset({"challenge", "provider_error", "consent_required", "login_required"})
+    # fares), the generic Flights home page, a consent page or a sign-in page.
+    # These can pass without any change to the monitored flight. End this run
+    # and leave the flight scheduled for a later retry.
+    REFUSED = frozenset(
+        {"challenge", "provider_error", "flights_home", "consent_required", "login_required"}
+    )
     CODES = (
         BLOCKING
         | REFUSED
