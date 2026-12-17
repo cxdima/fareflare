@@ -46,7 +46,7 @@ make check
 npm --prefix web ci
 npm --prefix web run format:check
 npm --prefix web run test:types
-npm --prefix web run build
+(umask 022 && npm --prefix web run build)
 npm --prefix web test
 
 docker buildx build --platform linux/arm64 --provenance=false --sbom=false --load \
@@ -56,7 +56,12 @@ docker buildx build --platform linux/arm64 --provenance=false --sbom=false --loa
 docker buildx build --platform linux/arm64 --provenance=false --sbom=false --load \
   --build-arg BROWSER_BASE=fareflare-browser-base \
   -f Dockerfile.worker -t "$FAREFLARE_WORKER_REPOSITORY:$FAREFLARE_RELEASE" .
+.venv/bin/python scripts/release/verify_api.py "$FAREFLARE_API_REPOSITORY:$FAREFLARE_RELEASE"
 ```
+
+Docker preserves the modes of the files in `web/dist`. The build sets the file
+creation mask for the public site alone so Lambda can read it. The API check
+starts the image as an unprivileged user and must end with `FAILURES: none`.
 
 Set `FAREFLARE_API_REPOSITORY`, `FAREFLARE_WORKER_REPOSITORY`, and
 `FAREFLARE_RELEASE` to your ECR repository URLs and a new release tag. Authenticate

@@ -144,7 +144,8 @@ def main() -> int:
     image = parser.parse_args().image
     subprocess.run(["docker", "rm", "-f", CONTAINER], capture_output=True, check=False)
     command = ["docker", "run", "-d", "--name", CONTAINER, "--platform", "linux/arm64"]
-    command += ["-p", "9000:8080"]
+    # Running as root hides unreadable site files that would fail Lambda startup.
+    command += ["--user", "1000:1000", "-p", "127.0.0.1:9000:8080"]
     for key, value in ENVIRONMENT.items():
         command += ["-e", f"{key}={value}"]
     subprocess.run([*command, image], capture_output=True, check=True)

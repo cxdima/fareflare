@@ -23,7 +23,12 @@ fi
 build() {
   docker buildx build --platform linux/arm64 --provenance=false --sbom=false --load "$@"
 }
-npm --prefix web run build > "$release/web-build.log" 2>&1
+# Docker preserves file modes. Lambda reads the public site as a different user.
+# Keep the operator's mask for release logs, plans and configuration.
+(
+  umask 022
+  npm --prefix web run build
+) > "$release/web-build.log" 2>&1
 build -f Dockerfile.api -t "fareflare-api:$sha" . > "$release/api-build.log" 2>&1
 build -f Dockerfile.worker --build-arg BROWSER_BASE="$base" -t "fareflare-worker:$sha" . \
   > "$release/worker-build.log" 2>&1

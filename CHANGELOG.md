@@ -46,6 +46,9 @@ Notable changes to Fareflare. The format follows
 
 ### Fixed
 
+- **Release checks catch unreadable dashboard files.** The build makes the
+  public site readable by Lambda even when the operator uses a private file
+  creation mask. The API check now runs as an unprivileged user.
 - **Price checks recognize the Google Flights home page.** Google can show
   its home page at a valid booking address. Fareflare gives the page time to
   settle, then reopens the verified link once unless Google also refused the
