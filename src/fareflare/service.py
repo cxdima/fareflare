@@ -13,6 +13,14 @@ from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 
+from fareflare.collection_limits import CHALLENGE_PAUSE_SECONDS as CHALLENGE_PAUSE_SECONDS
+from fareflare.collection_limits import (
+    collection_limit,
+    note_refusal,
+    outage,
+    price_recorded,
+    reserve_probe,
+)
 from fareflare.contracts import (
     CHECK_INTERVAL_SECONDS,
     RETRY_SECONDS,
@@ -20,6 +28,7 @@ from fareflare.contracts import (
     DeliverySink,
     ObservedOffer,
     PriceProvider,
+    ProbeProvider,
     Reading,
     RetryAwareProvider,
     SliceTimes,
@@ -48,10 +57,6 @@ _MAX_NOTICES = 50
 _CLOCK = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 # How long one check may hold a flight before its result is no longer accepted.
 LEASE_SECONDS = 120
-# Google challenges the worker's traffic, which all flights share. Ending
-# one batch alone lets the next scheduled run ask again just a minute later.
-CHALLENGE_PAUSE_SECONDS = 5 * 60
-_CHALLENGE_KEY = "collection:google-challenge"
 # Where a target lives. Only collecting targets are checked: idle ones have no active
 # watcher, blocked ones wait for Retry collection and expired ones have departed.
 COLLECTING, IDLE, BLOCKED, EXPIRED = "targets", "targets_idle", "targets_blocked", "targets_expired"
@@ -106,6 +111,8 @@ class CollectionBatch:
     # How many collections ended with each failure code, for operators.
     failure_codes: dict[str, int] = field(default_factory=dict)
     challenge_wait_seconds: int = 0
+    outage_wait_seconds: int = 0
+    outage_probe: bool = False
 
 
 @dataclass(frozen=True)
@@ -312,6 +319,9 @@ class MonitoringService:
         return doc
 
     def get_monitor(self, tenant: str, monitor_id: str) -> dict:
+        return self._monitor_view(tenant, monitor_id, collection_limit(self.store).due)
+
+    def _monitor_view(self, tenant: str, monitor_id: str, resume_at: int) -> dict:
         monitor = self._monitor(tenant, monitor_id).data
         target = self.store.get("target:" + monitor["target_id"])
         assert target is not None
@@ -323,7 +333,9 @@ class MonitoringService:
             "low_minor": monitor.get("rule_state", {}).get("low_minor"),
             "last_error": target.data.get("last_error"),
             "collection_failures": target.data.get("failures", 0),
-            "next_check_at": None if target.partition in (BLOCKED, EXPIRED) else target.due,
+            "next_check_at": None
+            if target.partition in (BLOCKED, EXPIRED)
+            else max(target.due, resume_at),
             "collection_status": "blocked"
             if target.partition == BLOCKED
             else "retrying"
@@ -350,8 +362,9 @@ class MonitoringService:
         read in full; the status is then checked again on that fresh copy.
         """
         archived = ("cancelled", "expired")
+        resume_at = collection_limit(self.store).due
         monitors = (
-            self.get_monitor(tenant, d.data["id"])
+            self._monitor_view(tenant, d.data["id"], resume_at)
             for d in self._monitor_documents(tenant)
             if d.data["status"] not in archived
         )
@@ -786,11 +799,16 @@ class MonitoringService:
         if switches(self.store)["collection_paused"]:
             return CollectionBatch(counts, (), codes)
         started = self._now()
-        pause = self.store.get(_CHALLENGE_KEY) or Document(_CHALLENGE_KEY, "provider_limits", {})
+        pause = collection_limit(self.store)
+        probing = outage(pause, started)
         # The schedule can round a flight's due time, never a provider's pause.
         # Leave waiting flights in order, with no lease or failure charged.
         if pause.due > started:
-            return CollectionBatch(counts, (), codes, pause.due - started)
+            if probing:
+                return CollectionBatch(counts, (), codes, outage_wait_seconds=pause.due - started)
+            return CollectionBatch(counts, (), codes, challenge_wait_seconds=pause.due - started)
+        reservation = reserve_probe(pause, started) if probing else None
+        probe = None
         due_by = started + early_seconds
         # Discover one bounded page. Re-querying its head after each collection
         # can return the same stale GSI row and starve other due targets.
@@ -843,12 +861,20 @@ class MonitoringService:
             try:
                 # Until this check is settled the flight is due at its retry time, so a
                 # worker that stops before it finishes leaves the check to be run again.
-                self.store.commit([target.update(leased, due=started + RETRY_SECONDS)])
+                writes = [target.update(leased, due=started + RETRY_SECONDS)]
+                # Reserve the shared slot and this flight together so a second
+                # worker cannot take a different flight while the probe runs.
+                if reservation:
+                    writes.append(reservation)
+                self.store.commit(writes)
+                probe = reservation
             except Conflict:
                 counts["skipped"] += 1
                 continue
             try:
-                if leased.get("last_error") and isinstance(provider, RetryAwareProvider):
+                if probe and isinstance(provider, ProbeProvider):
+                    reading = provider.collect_probe(leased["spec"])
+                elif leased.get("last_error") and isinstance(provider, RetryAwareProvider):
                     reading = provider.collect_retry(leased["spec"], leased["last_error"])
                 else:
                     reading = provider.collect(leased["spec"])
@@ -864,13 +890,8 @@ class MonitoringService:
                     # A fault outside the expected vocabulary is a defect worth finding.
                     log.warning("Unexpected collection error: %s", describe_failure(exc))
                     failure = CollectionFailure("collection_failed")
-                if failure.code == "challenge":
-                    # Keep this separate from settling the lease. If another worker
-                    # already wrote a pause, this flight still needs its own retry.
-                    with suppress(Conflict):
-                        self.store.commit(
-                            [pause.update({}, due=self._now() + CHALLENGE_PAUSE_SECONDS)]
-                        )
+                if probe is None and failure.code in CollectionFailure.REFUSED:
+                    note_refusal(self.store, leased["spec"]["id"], failure.code, self._now())
                 current = self.store.get(target.key)
                 if current and current.data.get("lease_token") == token:
                     # A conflict means another worker already settled this lease.
@@ -886,7 +907,13 @@ class MonitoringService:
                     # Google has just turned this browser away; due flights wait for
                     # the next run instead of asking it again straight away.
                     break
-        return CollectionBatch(counts, tuple(event_ids), codes)
+            else:
+                if counts["collected"] == 1:
+                    price_recorded(self.store, pause, probe)
+            if probe:
+                # Return to delivery immediately, even on a timeout or a good price.
+                break
+        return CollectionBatch(counts, tuple(event_ids), codes, outage_probe=probe is not None)
 
     def process_events(self, limit: int = 100) -> int:
         return self.process_event_batch(limit).processed
@@ -1148,8 +1175,9 @@ class MonitoringService:
         self._tenant(tenant)
         page = self.store.page("monitors:" + tenant, limit=limit, cursor=cursor)
         tenant_doc = self.store.get("tenant:" + tenant)
+        resume_at = collection_limit(self.store).due
         return {
-            "items": [self.get_monitor(tenant, d.data["id"]) for d in page.items],
+            "items": [self._monitor_view(tenant, d.data["id"], resume_at) for d in page.items],
             "next_cursor": page.cursor,
             "active_count": tenant_doc.data.get("monitors", 0) if tenant_doc else 0,
         }

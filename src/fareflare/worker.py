@@ -87,6 +87,8 @@ class Worker:
             # Finite codes only: this is what tells an operator why checks failed.
             counts["failure_codes"] = dict(batch.failure_codes)
             counts["challenge_wait_seconds"] = batch.challenge_wait_seconds
+            counts["outage_wait_seconds"] = batch.outage_wait_seconds
+            counts["outage_probe"] = batch.outage_probe
             if callable(batch_factory):
                 counts["browser_launches"] = getattr(provider, "browser_launches", 0)
                 counts["browser_reuses"] = getattr(provider, "browser_reuses", 0)

@@ -96,6 +96,25 @@ def test_a_few_failed_checks_in_a_quiet_hour_are_not_an_incident(store):
     }
 
 
+def test_slowing_down_during_an_outage_does_not_turn_the_status_green(store):
+    for minute in range(45):
+        probe = minute % 15 == 0
+        record_run(
+            store,
+            NOW + minute * 60,
+            {
+                "failed": int(probe),
+                "outage_probe": probe,
+                "outage_wait_seconds": 0 if probe else 60,
+            },
+        )
+    report = status_report(store, NOW + 45 * 60)
+    assert report["hours"][-1]["runs"] == 45
+    assert report["hours"][-1]["status"] == report["status"] == "major"
+    assert component(report, "price_checks")["checks"] == 3
+    assert component(report, "alerts")["status"] == "operational"
+
+
 def test_checks_that_stopped_running_pause_alerts_too(store):
     record_run(store, NOW, {"collected": 5, "failed": 0, "alerts_sent": 2})
     assert status_report(store, NOW + 20 * 60)["status"] == "operational"

@@ -46,6 +46,12 @@ Notable changes to Fareflare. The format follows
 
 ### Fixed
 
+- **Fewer requests when Google refuses flights across the service.** After
+  five refusals across at least two flights within an hour without a verified
+  price, Fareflare checks one flight every 15 minutes, oldest due first.
+  This check skips page reloads. The first verified price restores normal
+  scheduling and triggers any price alert immediately. The dashboard shows
+  when a flight is queued, and status counts only actual attempts.
 - **Release checks catch unreadable dashboard files.** The build makes the
   public site readable by Lambda even when the operator uses a private file
   creation mask. The API check now runs as an unprivileged user.

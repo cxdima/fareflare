@@ -317,7 +317,7 @@ def _opened[Shown](
 
     reloads = 0
     while isinstance(result := deadline.wait(driver, settled), _Fallback):
-        if result is _Fallback.ERROR and reloads == _ERROR_PAGE_RELOADS:
+        if result is _Fallback.ERROR and reloads == batch.error_reloads:
             log.warning("Public browser provider error page reloads=%d", reloads)
             raise QuoteUnavailable("provider_error")
         time.sleep(deadline.remaining(3 if result is _Fallback.HOME else 1))
@@ -383,6 +383,10 @@ class PublicGoogleFlightsProvider:
     def collect_retry(self, target: dict, last_error: str) -> Reading:
         with self.batch() as batch:
             return batch.collect_retry(target, last_error)
+
+    def collect_probe(self, target: dict) -> Reading:
+        with self.batch() as batch:
+            return batch.collect_probe(target)
 
     @contextmanager
     def batch(self):
@@ -675,6 +679,7 @@ class _BrowserBatch:
         self.browser_restarts = 0
         self.page_reloads = 0
         self.allow_home_reload = True
+        self.error_reloads = _ERROR_PAGE_RELOADS
 
     def collect(self, target: dict) -> Reading:
         return self._attempt(target, allow_home_reload=True)
@@ -684,11 +689,18 @@ class _BrowserBatch:
         # when Google has also turned the previous scheduled check away.
         return self._attempt(target, allow_home_reload=last_error not in QuoteUnavailable.REFUSED)
 
-    def _attempt(self, target: dict, *, allow_home_reload: bool) -> Reading:
+    def collect_probe(self, target: dict) -> Reading:
+        # One request for this link while Google is refusing multiple flights.
+        return self._attempt(target, allow_home_reload=False, error_reloads=0)
+
+    def _attempt(
+        self, target: dict, *, allow_home_reload: bool, error_reloads: int = _ERROR_PAGE_RELOADS
+    ) -> Reading:
         if self._closed or self._attempts >= 20:
             raise ValueError("Browser batch is closed or exhausted")
         self._attempts += 1
         self.allow_home_reload = allow_home_reload
+        self.error_reloads = error_reloads
         try:
             return self.provider._collect(target, self)
         except BaseException:

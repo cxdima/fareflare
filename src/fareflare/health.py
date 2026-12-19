@@ -40,14 +40,18 @@ def record_run(store: Store, now: int, result: dict) -> None:
     bucket["runs"] = bucket.get("runs", 0) + 1
     for name in _COUNTERS:
         bucket[name] = bucket.get(name, 0) + int(result.get(name) or 0)
+    if result.get("outage_probe") and result.get("failed"):
+        bucket["failed_probe"] = True
     hours[str(hour)] = bucket
     with suppress(Conflict):
         store.commit([record.update({**result, "last_worker_at": now, "hours": hours})])
 
 
-def _state(collected: int, failed: int) -> str:
+def _state(collected: int, failed: int, *, failed_probe: bool = False) -> str:
     checks = collected + failed
-    if checks < MIN_CHECKS:
+    # Three failed probes in a quiet hour are evidence of an ongoing outage.
+    # Waiting runs never add to the number of checks.
+    if not checks or (checks < MIN_CHECKS and not failed_probe):
         return "operational"
     share = failed / checks
     if share >= MAJOR_SHARE:
@@ -74,7 +78,9 @@ def status_report(store: Store, now: int) -> dict:
                 "collected": collected,
                 "failed": failed,
                 "alerts_sent": sent,
-                "status": _state(collected, failed) if runs else "none",
+                "status": _state(collected, failed, failed_probe=bool(counts.get("failed_probe")))
+                if runs
+                else "none",
             }
         )
     stalled = last is not None and now - last > STALLED_AFTER
@@ -84,7 +90,13 @@ def status_report(store: Store, now: int) -> dict:
     elif stalled:
         checks, reason = "major", "stalled"
     else:
-        checks = _state(sum(h["collected"] for h in recent), sum(h["failed"] for h in recent))
+        checks = _state(
+            sum(h["collected"] for h in recent),
+            sum(h["failed"] for h in recent),
+            failed_probe=any(
+                (recorded.get(str(h["start"])) or {}).get("failed_probe") for h in recent
+            ),
+        )
         reason = None if checks == "operational" else "failing"
     collected = sum(h["collected"] for h in hours)
     components = [

@@ -66,6 +66,11 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
     """Keep factual capability and capacity copy tied to runtime configuration."""
     minutes = config.min_interval_seconds // 60
     retry = RETRY_SECONDS // 60
+    retry_schedule = (
+        f"A single failed check is tried again {retry} minutes later. "
+        f"If Google keeps refusing checks across flights, Fareflare checks one flight every "
+        f"{retry} minutes until it verifies a price. Each flight may wait longer."
+    )
     access = "open" if config.registration_mode == "open" else "closed"
     route_status = (
         "Route searches are on here."
@@ -127,7 +132,7 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                 Section(
                     "Access and capacity",
                     (
-                        f"Hosted access is currently free and {access}. Each account can keep {config.monitor_limit} monitors, with a minimum requested interval of {minutes} minutes. A failed check is tried again {retry} minutes later, which makes that gap longer.",
+                        f"Hosted access is currently free and {access}. Each account can keep {config.monitor_limit} monitors, with a minimum requested interval of {minutes} minutes. {retry_schedule}",
                         "An observed low is the lowest eligible price recorded since monitoring began. Fareflare cannot guarantee the market’s lowest price or catch changes that happen entirely between checks.",
                     ),
                 ),
@@ -170,7 +175,7 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                     "Start with the observation time",
                     (
                         "Fareflare records a price only after checking the flight identity, passenger context, and eligible fare. The observation timestamp tells you when that comparison happened. It is not a live reservation or a promise that the same fare remains available.",
-                        f"The current minimum requested interval is {minutes} minutes. Browser failures and provider changes can make observations further apart: a check that fails is tried again {retry} minutes later. If a fare falls and rebounds entirely between successful checks, Fareflare cannot report the unseen price.",
+                        f"The current minimum requested interval is {minutes} minutes. {retry_schedule} If a fare falls and rebounds entirely between successful checks, Fareflare cannot report the unseen price.",
                     ),
                 ),
                 Section(
@@ -257,7 +262,7 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                 Section(
                     "If the first check fails",
                     (
-                        f"Read the flight’s status. If Fareflare cannot check those flights, choose others. If Google or the browser failed for a moment, the check is tried again {retry} minutes later. It never shows a guessed price instead.",
+                        f"Read the flight’s status. If Fareflare cannot check those flights, choose others. {retry_schedule} Your last verified price stays in your history.",
                         "You can pause or stop a flight from the dashboard. Stopping it frees a place on your account; its checks go on if someone else still watches the same flights.",
                     ),
                     links=(
@@ -375,7 +380,7 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                     "What this page reports",
                     (
                         "Fareflare records each scheduled price-check run. This page shows when checks last ran, how many of the last 24 hours' checks recorded a price, and how many alerts were sent.",
-                        f"A check that cannot finish is tried again {retry} minutes later, so a few failed checks an hour are normal. The page reports trouble when checks stop running or most of them fail.",
+                        f"{retry_schedule} The page reports trouble when checks stop running or most of them fail.",
                     ),
                 ),
             ),

@@ -232,9 +232,11 @@ def test_pages_written_by_hand_state_the_schedule_the_service_keeps():
     assert text("landing.component.html").count(f"Checks start at {interval}-minute") == 2
     assert f"Checks start at {interval}-minute intervals." in text("rule-demo.component.html")
     assert f"is tried again {retry} minutes later" in text("status.component.html")
+    assert f"checks one flight every {retry} minutes" in text("status.component.html")
     guides = json.dumps(content_document(ProductConfig.from_env({})))
     assert f"minimum requested interval of {interval} minutes" in guides
     assert guides.count(f"tried again {retry} minutes later") == 4 and "backoff" not in guides
+    assert guides.count(f"checks one flight every {retry} minutes") == 4
 
 
 def test_content_tracks_config_and_never_executes_brand_text():

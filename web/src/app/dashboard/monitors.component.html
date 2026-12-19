@@ -250,8 +250,14 @@
                   <dd>Every {{ monitor.interval_seconds / 60 }} minutes</dd>
                   @if (monitor.status === 'paused') {
                     <dd class="detail-note">Resume this monitor to check prices.</dd>
-                  } @else if (monitor.next_check_at && current(monitor)) {
-                    <dd class="detail-note">Next check {{ timestamp(monitor.next_check_at) }}</dd>
+                  } @else if (monitor.next_check_at !== null && current(monitor)) {
+                    @if (monitor.next_check_at * 1000 <= now()) {
+                      <dd class="detail-note">Queued for a price check.</dd>
+                    } @else {
+                      <dd class="detail-note">
+                        Next check due {{ timestamp(monitor.next_check_at) }}
+                      </dd>
+                    }
                   } @else {
                     <dd class="detail-note">No further checks scheduled.</dd>
                   }

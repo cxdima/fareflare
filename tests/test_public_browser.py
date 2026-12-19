@@ -275,6 +275,33 @@ def show_in_turn(driver, *bodies):
     driver.get.side_effect = load
 
 
+@pytest.mark.parametrize(
+    "body,code", [(FLIGHTS_HOME, "flights_home"), (ERROR_PAGE, "provider_error")]
+)
+def test_an_outage_probe_never_reloads_a_refusal_and_normal_retries_resume(
+    browser, pauses, body, code
+):
+    driver, _, target = browser
+    show_in_turn(driver, body, body)
+    with PublicGoogleFlightsProvider().batch() as batch:
+        with pytest.raises(QuoteUnavailable, match=code):
+            batch.collect_probe(target)
+        assert batch.page_reloads == 0
+        driver.get.assert_called_once_with(target["url"])
+        assert batch.collect(target).amount_minor == 30900
+        assert batch.page_reloads == 1
+
+
+def test_an_outage_probe_still_checks_full_fare_evidence(browser):
+    driver, _, target = browser
+    provider = PublicGoogleFlightsProvider()
+    price = provider.collect_probe(target)
+    assert price.amount_minor == 30900 and price.evidence.eligibility_verified
+    driver.execute_script.return_value["flight_numbers"] = ["XX 999"]
+    with pytest.raises(QuoteUnavailable):
+        provider.collect_probe(target)
+
+
 def test_a_persistent_homepage_gets_one_retry_of_the_validated_booking_link(browser, pauses):
     driver, _, target = browser
     show_in_turn(driver, FLIGHTS_HOME)

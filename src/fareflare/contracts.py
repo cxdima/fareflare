@@ -7,9 +7,8 @@ from typing import Protocol, runtime_checkable
 
 # The schedule of price checks. A flight is checked every CHECK_INTERVAL_SECONDS when
 # its request names no interval; that is also the shortest interval an installation
-# offers unless it is configured otherwise. A check that fails runs again
-# RETRY_SECONDS later, and so does one whose worker stopped before it finished. The
-# wait is the same after every failure in a row: it never grows.
+# offers unless it is configured otherwise. A failed or interrupted check is due
+# RETRY_SECONDS later. A shared provider pause can delay when it actually runs.
 CHECK_INTERVAL_SECONDS = 10 * 60
 RETRY_SECONDS = 15 * 60
 
@@ -142,6 +141,13 @@ class RetryAwareProvider(PriceProvider, Protocol):
     """A provider that can limit extra requests after an unsuccessful check."""
 
     def collect_retry(self, target: dict, last_error: str) -> Reading: ...
+
+
+@runtime_checkable
+class ProbeProvider(PriceProvider, Protocol):
+    """A provider that can check once without reloading a refusal during an outage."""
+
+    def collect_probe(self, target: dict) -> Reading: ...
 
 
 class DeliverySink(Protocol):

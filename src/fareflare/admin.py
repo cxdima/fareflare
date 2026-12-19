@@ -19,6 +19,7 @@ from collections import Counter
 from collections.abc import Callable
 
 from fareflare.accounts import Accounts
+from fareflare.collection_limits import collection_limit
 from fareflare.health import status_report
 from fareflare.refusals import refusal_report
 from fareflare.service import BLOCKED, COLLECTING, EXPIRED, IDLE, MonitoringService, NotFound
@@ -289,6 +290,7 @@ class Admin:
     def flights(self) -> dict:
         """Every flight being collected, with who watches it."""
         accounts, _ = self._scan("accounts")
+        resume_at = collection_limit(self.store).due
         names = {account.data["id"]: _name(account.data) for account in accounts}
         items = []
         for partition, state in self._STATES:
@@ -319,7 +321,9 @@ class Admin:
                         "latest": data.get("latest"),
                         "failures": data.get("failures", 0),
                         "last_error": data.get("last_error"),
-                        "next_check_at": document.due if state == "collecting" else None,
+                        "next_check_at": max(document.due, resume_at)
+                        if state == "collecting"
+                        else None,
                         "interval_seconds": data.get("interval_seconds"),
                         "watcher_count": len(subscribers),
                         "watchers": watchers,

@@ -478,8 +478,8 @@ Public browser timeout phase=summary page=selected_flights,booking_options chars
 `selected_flights` without `lowest_total` means the trip rendered without a
 usable summary. `none` with a small length can mean an empty shell.
 `lowest_total` without `cheapest_match` means that the booking page did not
-show which offer matched the search. The worker keeps the previous observation
-and schedules the flight for another check in 15 minutes.
+show which offer matched the search. The worker keeps the previous observation.
+The flight is due again in 15 minutes, subject to the shared pause below.
 
 Google can render its generic Flights home page at the full booking or search
 address. This used to look like a summary timeout with `page=price_insights`.
@@ -532,11 +532,9 @@ traffic" on a flights page), `provider_error` or `flights_home` (see above),
 `consent_required` or `login_required`. Nobody can clear these for the worker's
 browser, and they pass by themselves: on 2026-11-16 two flights met a challenge,
 and the same worker environments checked other flights normally a few minutes
-before and after. So a refusal never stops a flight. It is retried like any
-failed check: 15 minutes later, and 15 minutes after each further failure in a
-row. The wait is fixed (`RETRY_SECONDS`) and does not grow. A check whose worker
-stopped before it finished is run again after the same wait. A refusal ends
-collection for that run.
+before and after. A refusal ends collection for that run. Each failed or
+interrupted check becomes due again after 15 minutes (`RETRY_SECONDS`).
+The flight stays active. A service-wide pause can extend the actual gap.
 
 A `challenge` also pauses collection across workers for five minutes
 (`CHALLENGE_PAUSE_SECONDS`). The `due` time on `collection:google-challenge`
@@ -544,6 +542,29 @@ in the `provider_limits` partition survives a cold start. A worker that waits
 reports the remaining `challenge_wait_seconds`. Other flights keep their due
 times and failure counts. The oldest due flight goes first when the pause
 ends. Delivery, event processing and the worker heartbeat continue.
+
+Five explicit refusals (`CollectionFailure.REFUSED`) across at least two
+different flights in a rolling hour without a verified price start a shared
+15-minute pause. Timeouts and local browser errors do not count toward those
+five. Watchers of the same flight share one attempt. The same limit record
+holds at most the last five refusal times and opaque flight IDs, replaced by
+an outage flag when the pause starts. No migration is needed.
+
+During the outage the worker takes one due flight every 15 minutes, oldest
+first. With three due flights the gap for each can reach about 45 minutes
+plus scheduler delay. The worker reserves the next slot atomically with
+the flight lease before opening the browser. A failed or interrupted attempt
+uses its slot. These checks skip the home and error page reloads described
+above. A verified price restores normal scheduling and goes directly to
+event processing and alert delivery. After an hour without another attempt,
+the worker disregards stale outage state even before database cleanup.
+
+Worker logs distinguish `outage_probe` from `outage_wait_seconds`. Waiting
+runs launch no browser and count as neither successes nor failures. Compare
+attempts, `page_reloads`, verified prices per hour and each flight's price
+history before and after a change. Fewer attempts alone cannot establish
+that prices are more reliable. The dashboard and API show the earliest
+due time after the shared pause. Other flights may be ahead in the queue.
 
 Accounts with diagnostics on get one warning after five consecutive failures
 and a recovery notice after two consecutive verified prices. An isolated

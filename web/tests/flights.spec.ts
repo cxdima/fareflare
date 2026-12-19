@@ -106,6 +106,22 @@ test('one failed check is retried quietly; a run of them, or a stop, is explaine
   await expect(note(3)).toHaveText('The last check could not finish. We will keep trying.');
 });
 
+test('a flight waiting its turn shows that it is queued once due', async ({ page }) => {
+  await page.clock.setFixedTime(now * 1000);
+  await mock(page);
+  await flights(page, () => [
+    watched('a', { next_check_at: now - 60 }),
+    watched('b', { next_check_at: now + 900 }),
+  ]);
+  await page.goto('/app');
+  const cards = page.getByRole('article');
+  await expect(cards).toHaveCount(2);
+  await cards.first().getByText('Manage flight').click();
+  await expect(cards.first().getByText('Queued for a price check.')).toBeVisible();
+  await cards.last().getByText('Manage flight').click();
+  await expect(cards.last().getByText(/Next check due/)).toBeVisible();
+});
+
 test('a first visit offers one thing to do and explains where a flight link comes from', async ({
   page,
 }) => {
