@@ -69,7 +69,8 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
     retry_schedule = (
         f"A single failed check is tried again {retry} minutes later. "
         f"If Google keeps refusing checks across flights, Fareflare checks one flight every "
-        f"{retry} minutes until it verifies a price. Each flight may wait longer."
+        f"{retry} minutes until it verifies a price. Accounts take turns, starting with "
+        "the oldest due flight in each account. Each flight may wait longer."
     )
     access = "open" if config.registration_mode == "open" else "closed"
     route_status = (

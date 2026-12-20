@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from contextlib import suppress
 
 from fareflare.contracts import RETRY_SECONDS
@@ -12,6 +13,9 @@ KEY = "collection:google-challenge"
 CHALLENGE_PAUSE_SECONDS = 5 * 60
 REFUSALS_FOR_OUTAGE = 5
 WINDOW_SECONDS = 60 * 60
+# The largest supported installation capacity. An outage round stores at most
+# one entry per flight, even when many accounts are watching the same flight.
+MAX_ROUND_FLIGHTS = 1000
 
 
 def collection_limit(store: Store) -> Document:
@@ -23,9 +27,73 @@ def outage(limit: Document, now: int) -> bool:
     return bool(limit.data.get("outage") and (limit.expires_at or 0) > now)
 
 
-def reserve_probe(limit: Document, now: int) -> Document:
+def reserve_probe(limit: Document, now: int, remaining: list[str] | None = None) -> Document:
     """Write with the flight lease. Even an interrupted probe uses its slot."""
-    return limit.update({"outage": True}, due=now + RETRY_SECONDS, expires_at=now + WINDOW_SECONDS)
+    data = {"outage": True, "remaining": remaining} if remaining else {"outage": True}
+    return limit.update(data, due=now + RETRY_SECONDS, expires_at=now + WINDOW_SECONDS)
+
+
+def outage_turns(
+    store: Store,
+    limit: Document,
+    partition: str,
+    due_by: int,
+    watching: Callable[[Document], bool],
+    should_continue: Callable[[], bool] | None,
+) -> Iterator[tuple[str, list[str]]]:
+    """One oldest due flight per account. Persist only the order of flight keys.
+
+    A saved turn is a hint. The caller checks the target and its watchers again
+    before claiming it. If all saved turns went away, start a new round now.
+    """
+    pending = limit.data.get("remaining", [])
+    for index, key in enumerate(pending):
+        yield key, pending[index + 1 :]
+
+    # The worker's batch size limits attempts. Looking just that far ahead
+    # would let one account fill the entire discovery page with its flights.
+    choices: dict[str, tuple[int, str]] = {}
+    last_due: dict[str, int] = {}
+    idle: list[str] = []
+    cursor, left = None, MAX_ROUND_FLIGHTS
+    while left:
+        if should_continue is not None and not should_continue():
+            return
+        page = store.page(partition, due_by, limit=left, cursor=cursor)
+        for target in page.items:
+            active = False
+            for identifier in target.data.get("subscribers", []):
+                if should_continue is not None and not should_continue():
+                    return
+                monitor = store.get("monitor:" + identifier)
+                if not monitor or not watching(monitor):
+                    continue
+                active = True
+                # Older versions put new flights at time zero. Their real
+                # arrival is available on the monitor without a migration.
+                due = target.due or monitor.data["created_at"]
+                tenant = monitor.data["tenant"]
+                turn = (due, target.key)
+                if tenant not in choices or turn < choices[tenant]:
+                    choices[tenant] = turn
+                # Each attempt sets a fresh due time. The most recent one
+                # keeps an account with a backlog from jumping straight from
+                # the end of one round to the beginning of the next.
+                last_due[tenant] = max(last_due.get(tenant, 0), due)
+            if not active:
+                idle.append(target.key)
+        left -= len(page.items)
+        cursor = page.cursor
+        if cursor is None:
+            break
+
+    # Multiple accounts can choose the same flight. One check serves them all.
+    accounts = sorted(choices, key=lambda tenant: (last_due[tenant], choices[tenant]))
+    order = list(dict.fromkeys(choices[tenant][1] for tenant in accounts))
+    for key in idle:
+        yield key, order
+    for index, key in enumerate(order):
+        yield key, order[index + 1 :]
 
 
 def note_refusal(store: Store, target_id: str, code: str, now: int) -> None:

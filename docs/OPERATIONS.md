@@ -550,10 +550,24 @@ five. Watchers of the same flight share one attempt. The same limit record
 holds at most the last five refusal times and opaque flight IDs, replaced by
 an outage flag when the pause starts. No migration is needed.
 
-During the outage the worker takes one due flight every 15 minutes, oldest
-first. With three due flights the gap for each can reach about 45 minutes
-plus scheduler delay. The worker reserves the next slot atomically with
-the flight lease before opening the browser. A failed or interrupted attempt
+During the outage the worker takes one due flight every 15 minutes.
+Accounts take turns. Each round selects the oldest due flight of every
+account with flights waiting. Accounts whose most recent due time is
+furthest in the past go first. A shared flight chosen by several accounts
+uses one slot. New flights enter the queue at their creation time. For
+older entries with a zero due time, the worker uses the monitor's creation
+time when planning a round.
+
+With four accounts constantly waiting, each gets about one turn an hour.
+An account with several different flights splits its turns among them.
+Scheduler delay and changes to the queue can extend those gaps. The worker
+looks across up to 1,000 due flights when planning a round, independently
+of the normal batch size. Only the remaining flight keys are stored with
+the outage flag. The worker rechecks each flight and its watchers before
+using a slot, skipping cancelled, inactive or rescheduled flights.
+
+The worker reserves the next slot and saves the remaining turns atomically
+with the flight lease before opening the browser. A failed or interrupted attempt
 uses its slot. These checks skip the home and error page reloads described
 above. A verified price restores normal scheduling and goes directly to
 event processing and alert delivery. After an hour without another attempt,

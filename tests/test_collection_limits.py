@@ -11,6 +11,7 @@ from fareflare.contracts import CHECK_INTERVAL_SECONDS, RETRY_SECONDS, Collectio
 from fareflare.service import MonitoringService
 from fareflare.store import Conflict, Document
 from fareflare.worker import Worker
+from tests.test_links import change_token
 
 URLS = [
     json.loads((Path(__file__).parent / "fixtures" / name).read_text())["page"]["url"]
@@ -78,6 +79,186 @@ def test_shared_pause_rotates_oldest_first_and_never_charges_waiting_flights(
     checked = [call.args[0]["id"] for call in provider.collect.call_args_list]
     assert checked == [doc.data["spec"]["id"] for doc in before] * 2
     assert all(store.get(doc.key).data["failures"] == doc.data["failures"] + 2 for doc in before)
+
+
+def test_a_bulk_import_gets_one_turn_per_round_across_pages_and_cold_starts(
+    service, clock, flights, monkeypatch
+):
+    store = service.store
+    clock[0] = start_outage(service, clock) + 60
+    original = [doc.data["spec"]["id"] for doc in store.query("targets")]
+    bulk = []
+    for index in range(23):
+        url = change_token(
+            URLS[0], lambda msg, i=index: setattr(msg.segments[0].legs[0], "number", str(500 + i))
+        )
+        flight = service.create_monitor("bulk", url, f"new-flight-{index}")
+        assert flight["next_check_at"] == clock[0]
+        key = "target:" + flight["target_id"]
+        doc = store.get(key)
+        assert doc.due == clock[0]
+        if index < 7:
+            # Flights imported before this change used zero as "due now".
+            store.commit([doc.update(doc.data, due=0)])
+        bulk.append(flight["target_id"])
+        clock[0] += 1
+
+    page = store.page
+
+    def short_pages(partition, due_before=None, *, limit=100, cursor=None, reverse=False):
+        return page(partition, due_before, limit=min(limit, 5), cursor=cursor, reverse=reverse)
+
+    monkeypatch.setattr(store, "page", short_pages)
+    provider = Mock()
+    provider.collect.side_effect = CollectionFailure("flights_home")
+    for n in range(12):
+        # A single-check worker can still see past a whole page from one owner.
+        restarted = MonitoringService(store, lambda: clock[0])
+        result = restarted.collect_batch(provider, limit=1)
+        assert result.outage_probe and result.counts["failed"] == 1
+        state = collection_limit(store).data
+        expected = [*original, bulk[n // 4]]
+        assert provider.collect.call_args.args[0]["id"] == expected[n % 4]
+        assert state.get("remaining", []) == ["target:" + k for k in expected[n % 4 + 1 :]]
+        assert set(state) <= {"outage", "remaining"}
+        assert restarted.collect_batch(provider).outage_wait_seconds == RETRY_SECONDS
+        clock[0] += RETRY_SECONDS
+    assert provider.collect.call_count == 12
+
+
+def test_shared_flight_takes_one_slot_and_cancelled_turn_is_skipped(service, clock, flights):
+    clock[0] = start_outage(service, clock)
+    store = service.store
+    first, second, third = store.query("targets")
+    service.create_monitor("also-watching", first.data["spec"]["url"], "shared-flight")
+    provider = Mock()
+    provider.collect.side_effect = CollectionFailure("timeout")
+    assert service.collect_batch(provider, limit=1).outage_probe
+    assert collection_limit(store).data["remaining"] == [second.key, third.key]
+    cancel = next(f for f in flights if "target:" + f["target_id"] == second.key)
+    service.set_status(cancel["tenant"], cancel["id"], "cancelled")
+    clock[0] += RETRY_SECONDS
+    result = service.collect_batch(provider, limit=1)
+    assert result.outage_probe and provider.collect.call_count == 2
+    assert provider.collect.call_args.args[0]["id"] == third.data["spec"]["id"]
+    assert store.get(second.key).partition == "targets_idle"
+    assert collection_limit(store).data == {"outage": True}
+
+
+def test_new_watchers_preserve_an_existing_wait_but_cannot_inherit_a_cancelled_one(service, clock):
+    original = service.create_monitor("alice", URLS[0], "original-flight")
+    key = "target:" + original["target_id"]
+    queued_at = clock[0]
+    clock[0] += 60
+    shared = service.create_monitor("bob", URLS[0], "shared-flight")
+    assert service.store.get(key).due == queued_at
+    service.set_status("alice", original["id"], "cancelled")
+    service.set_status("bob", shared["id"], "cancelled")
+
+    clock[0] += RETRY_SECONDS
+    service.create_monitor("charlie", URLS[0], "later-flight")
+    assert service.store.get(key).due == clock[0]
+
+
+def test_outdated_saved_turns_cannot_consume_the_only_slot(service, clock, flights):
+    clock[0] = start_outage(service, clock)
+    store = service.store
+    state = collection_limit(store)
+    first, second, third = store.query("targets")
+    store.commit(
+        [
+            state.update({"outage": True, "remaining": ["target:missing", first.key, second.key]}),
+            first.update(first.data, due=clock[0] + 3600),
+            second.update(second.data, partition="targets_idle"),
+        ]
+    )
+    provider = Mock()
+    provider.collect.side_effect = CollectionFailure("challenge")
+    result = service.collect_batch(provider, limit=1)
+    assert result.outage_probe and result.counts["skipped"] == 3
+    provider.collect.assert_called_once_with(third.data["spec"])
+    assert collection_limit(store).due == clock[0] + RETRY_SECONDS
+
+
+def test_reactivation_during_idle_cleanup_keeps_the_flight_queued(
+    service, clock, flights, monkeypatch
+):
+    clock[0] = start_outage(service, clock)
+    store = service.store
+    first, second, _ = store.query("targets")
+    paused = next(f for f in flights if "target:" + f["target_id"] == first.key)
+    service.set_status(paused["tenant"], paused["id"], "paused")
+    commit = store.commit
+
+    def reactivate(writes):
+        assert writes[0].key == first.key and writes[0].partition == "targets_idle"
+        monkeypatch.setattr(store, "commit", commit)
+        service.set_status(paused["tenant"], paused["id"], "active")
+        commit(writes)
+
+    monkeypatch.setattr(store, "commit", reactivate)
+    provider = Mock()
+    provider.collect.side_effect = CollectionFailure("timeout")
+    result = service.collect_batch(provider, limit=1)
+    assert result.outage_probe and result.counts["skipped"] == 1
+    provider.collect.assert_called_once_with(second.data["spec"])
+    assert store.get(first.key).partition == "targets"
+    assert store.get(first.key).due == clock[0]
+
+
+def test_an_invalid_batch_size_never_spends_an_outage_slot(service, clock, flights):
+    clock[0] = start_outage(service, clock)
+    before = collection_limit(service.store)
+    provider = Mock()
+    for limit in (0, -1, True, 1001):
+        with pytest.raises(ValueError):
+            service.collect_batch(provider, limit=limit)
+    assert collection_limit(service.store) == before
+    provider.collect.assert_not_called()
+
+
+def test_account_is_read_once_for_planning_and_rechecked_before_a_probe(
+    service, clock, monkeypatch
+):
+    store = service.store
+    account = Document("account:acct_bulk", "accounts", {"status": "active"})
+    store.commit([account])
+    for i, url in enumerate(URLS[:2]):
+        service.create_monitor("acct_bulk", url, f"bulk-flight-{i}")
+    clock[0] += 1
+    other = service.create_monitor("alice", URLS[2], "other-flight")
+    store.commit(
+        [Document(KEY, "provider_limits", {"outage": True}, expires_at=clock[0] + WINDOW_SECONDS)]
+    )
+    get = store.get
+    reads = []
+
+    def disable_before_claim(key):
+        if key == account.key:
+            reads.append(key)
+            if len(reads) == 2:
+                store.commit([get(key).update({"status": "disabled"})])
+        return get(key)
+
+    monkeypatch.setattr(store, "get", disable_before_claim)
+    provider = Mock()
+    provider.collect.side_effect = CollectionFailure("timeout")
+    batch = service.collect_batch(provider)
+    assert batch.outage_probe and batch.counts["skipped"] == 1
+    assert len(reads) == 2
+    provider.collect.assert_called_once()
+    assert provider.collect.call_args.args[0]["id"] == other["target_id"]
+
+
+def test_outage_discovery_honors_the_worker_budget_without_charging_a_turn(service, clock, flights):
+    clock[0] = start_outage(service, clock)
+    prior = collection_limit(service.store)
+    provider = Mock()
+    result = service.collect_batch(provider, should_continue=Mock(side_effect=[True, False]))
+    assert not result.outage_probe
+    assert collection_limit(service.store) == prior
+    assert all(not d.data.get("lease_token") for d in service.store.query("targets"))
+    provider.collect.assert_not_called()
 
 
 def test_first_verified_probe_sends_a_drop_and_restores_the_normal_schedule(

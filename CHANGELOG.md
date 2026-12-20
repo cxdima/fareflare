@@ -46,9 +46,13 @@ Notable changes to Fareflare. The format follows
 
 ### Fixed
 
+- **Accounts take turns during a Google outage.** A large batch of new
+  flights can no longer fill every shared retry slot. Each round gives
+  every account its oldest due flight, combining duplicate flights into
+  one check. New flights enter the queue at their actual creation time.
 - **Fewer requests when Google refuses flights across the service.** After
   five refusals across at least two flights within an hour without a verified
-  price, Fareflare checks one flight every 15 minutes, oldest due first.
+  price, Fareflare checks one flight every 15 minutes.
   This check skips page reloads. The first verified price restores normal
   scheduling and triggers any price alert immediately. The dashboard shows
   when a flight is queued, and status counts only actual attempts.

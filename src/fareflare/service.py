@@ -18,6 +18,7 @@ from fareflare.collection_limits import (
     collection_limit,
     note_refusal,
     outage,
+    outage_turns,
     price_recorded,
     reserve_probe,
 )
@@ -81,7 +82,9 @@ def _digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def receives_alerts(store: Store, monitor: Document) -> bool:
+def receives_alerts(
+    store: Store, monitor: Document, *, planning_accounts: dict[str, bool] | None = None
+) -> bool:
     """Whether a monitor is sent its flight's alerts: it is watching, and the account
     it belongs to, when it belongs to one, is active."""
     if monitor.data["status"] not in WATCHING:
@@ -89,8 +92,13 @@ def receives_alerts(store: Store, monitor: Document) -> bool:
     tenant = monitor.data["tenant"]
     if not tenant.startswith("acct_"):
         return True
+    if planning_accounts is not None and tenant in planning_accounts:
+        return planning_accounts[tenant]
     account = store.get("account:" + tenant)
-    return account is not None and account.data.get("status") == "active"
+    active = account is not None and account.data.get("status") == "active"
+    if planning_accounts is not None:
+        planning_accounts[tenant] = active
+    return active
 
 
 def request_hash(
@@ -247,6 +255,12 @@ class MonitoringService:
             )
             if tenant_doc.data["monitors"] >= self.monitor_limit or len(subscribers) >= 1000:
                 raise QuotaReached("Monitor quota reached")
+            # Preserve a shared flight's wait. A new or re-registered flight
+            # starts now, never at time zero or at a cancelled watcher's due time.
+            created_at = self._now()
+            due = created_at
+            if subscribers and target_doc.partition == COLLECTING:
+                due = min(target_doc.due, created_at)
             current = {
                 **current,
                 "subscribers": [*subscribers, monitor_id],
@@ -261,15 +275,13 @@ class MonitoringService:
                 "policy": asdict(policy),
                 "interval_seconds": interval_seconds,
                 "status": "pending",
-                "created_at": self._now(),
+                "created_at": created_at,
                 "last_sequence": current["sequence"],
                 "rule_state": {},
                 "webhook_id": webhook_id,
             }
             writes = [
-                target_doc.update(
-                    current, partition=COLLECTING, due=min(target_doc.due, self._now())
-                ),
+                target_doc.update(current, partition=COLLECTING, due=due),
                 Document("monitor:" + monitor_id, "monitors:" + tenant, monitor),
                 tenant_doc.update({**tenant_doc.data, "monitors": tenant_doc.data["monitors"] + 1}),
                 Document(
@@ -776,7 +788,7 @@ class MonitoringService:
         early_seconds: int = 0,
         should_continue: Callable[[], bool] | None = None,
     ) -> CollectionBatch:
-        """Check the flights that are due, the longest overdue first.
+        """Check due flights, oldest first. During a shared outage accounts take turns.
 
         Every time this run sets is counted from its own start: a flight's next check,
         and the retry of a check that fails or is never settled. A flight checked by
@@ -789,6 +801,10 @@ class MonitoringService:
         Without it a check always waits for the first run after its time, and every
         interval is one run longer than asked.
         """
+        # Outage discovery can use a saved turn without reading a store page.
+        # Validate the caller's batch size on both collection paths.
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("Collection limit must be 1–1000")
         if early_seconds < 0:
             raise ValueError("A run cannot take checks from the past")
         event_ids = []
@@ -807,15 +823,31 @@ class MonitoringService:
             if probing:
                 return CollectionBatch(counts, (), codes, outage_wait_seconds=pause.due - started)
             return CollectionBatch(counts, (), codes, challenge_wait_seconds=pause.due - started)
-        reservation = reserve_probe(pause, started) if probing else None
         probe = None
         due_by = started + early_seconds
-        # Discover one bounded page. Re-querying its head after each collection
-        # can return the same stale GSI row and starve other due targets.
-        for candidate in self.store.page(COLLECTING, due_by, limit=limit).items:
+        if probing:
+            # Read each account once while ranking a backlog. The actual
+            # claim below always rechecks its subscribers without this cache.
+            planning_accounts: dict[str, bool] = {}
+            candidates = outage_turns(
+                self.store,
+                pause,
+                COLLECTING,
+                due_by,
+                lambda m: receives_alerts(self.store, m, planning_accounts=planning_accounts),
+                should_continue,
+            )
+        else:
+            # Re-querying the head after each collection can return the same
+            # stale GSI row and starve other due targets.
+            candidates = (
+                (candidate.key, None)
+                for candidate in self.store.page(COLLECTING, due_by, limit=limit).items
+            )
+        for key, remaining in candidates:
             if should_continue is not None and not should_continue():
                 break
-            target = self.store.get(candidate.key)
+            target = self.store.get(key)
             if (
                 target is None
                 or target.partition != COLLECTING
@@ -826,10 +858,11 @@ class MonitoringService:
                 continue
             subscribers = self._active_subscribers(target.data["spec"]["id"])
             if not subscribers:
-                # Do not remove customer intent. A future reactivation requeues it.
-                self.store.commit(
-                    [target.update(target.data, partition=IDLE, due=self._now() + 3600)]
-                )
+                # A concurrent reactivation has already requeued the flight.
+                with suppress(Conflict):
+                    self.store.commit(
+                        [target.update(target.data, partition=IDLE, due=self._now() + 3600)]
+                    )
                 counts["skipped"] += 1
                 continue
             if self.departure_day_elapsed(target.data["spec"]):
@@ -864,6 +897,7 @@ class MonitoringService:
                 writes = [target.update(leased, due=started + RETRY_SECONDS)]
                 # Reserve the shared slot and this flight together so a second
                 # worker cannot take a different flight while the probe runs.
+                reservation = reserve_probe(pause, started, remaining) if probing else None
                 if reservation:
                     writes.append(reservation)
                 self.store.commit(writes)

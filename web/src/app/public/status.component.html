@@ -104,8 +104,9 @@
     </section>
     <p class="status-note">
       A single failed check is tried again 15 minutes later. If Google keeps refusing checks across
-      flights, Fareflare checks one flight every 15 minutes, starting with the longest wait. Normal
-      checks resume as soon as a price is verified. Times are shown in your device’s time zone.
+      flights, Fareflare checks one flight every 15 minutes. Accounts take turns, starting with the
+      oldest due flight in each account. Normal checks resume as soon as a price is verified. Times
+      are shown in your device’s time zone.
     </p>
   } @else if (failed()) {
     <section class="status-banner" data-status="major" role="alert">
