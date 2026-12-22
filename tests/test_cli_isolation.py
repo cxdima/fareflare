@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 
+import boto3
 import pytest
 
 from fareflare.cli import demo, load_local_config, main
@@ -44,6 +45,11 @@ def test_synthetic_demo_is_explicit_and_does_not_use_external_credentials(monkey
         "delivered_alerts": 6,
     }
     assert "production-do-not-use" not in capsys.readouterr().out
+
+
+def test_no_test_can_find_this_computers_aws_account():
+    found = boto3.Session().get_credentials()
+    assert found is not None and (found.method, found.access_key) == ("env", "testing")
 
 
 def test_inspection_works_without_configuration(flight_url, tmp_path, capsys):

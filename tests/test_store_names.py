@@ -49,12 +49,7 @@ def test_invalid_table_names_fail_before_aws_client_creation(name, monkeypatch):
 @pytest.mark.parametrize("table", ["fareflare-production", "gfpt-next-production"])
 @mock_aws
 def test_an_account_can_be_created_with_either_table_prefix(table):
-    client = boto3.client(
-        "dynamodb",
-        region_name="us-east-1",
-        aws_access_key_id="testing",
-        aws_secret_access_key="testing",
-    )
+    client = boto3.client("dynamodb", region_name="us-east-1")
     client.create_table(
         TableName=table,
         BillingMode="PAY_PER_REQUEST",

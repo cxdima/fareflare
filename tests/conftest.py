@@ -22,6 +22,20 @@ settings.register_profile("thorough", deadline=None, max_examples=3000)
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci" if os.environ.get("CI") else "dev"))
 
 
+@pytest.fixture(scope="session", autouse=True)
+def no_local_aws():
+    """boto3 looks for this computer's AWS account whenever a client is created without
+    credentials. No test may find one, whatever the shell or ~/.aws holds."""
+    with pytest.MonkeyPatch.context() as patch:
+        for name in [name for name in os.environ if name.startswith("AWS_")]:
+            patch.delenv(name)
+        for name in ("AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"):
+            patch.setenv(name, os.devnull)
+        for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
+            patch.setenv(name, "testing")
+        yield
+
+
 @pytest.fixture
 def flight_url():
     return json.loads(EXAMPLE.read_text())["url"]
@@ -38,12 +52,7 @@ def store(request, tmp_path):
         yield SQLiteStore(tmp_path / "next.sqlite3")
         return
     with mock_aws():
-        client = boto3.client(
-            "dynamodb",
-            region_name="us-east-1",
-            aws_access_key_id="testing",
-            aws_secret_access_key="testing",
-        )
+        client = boto3.client("dynamodb", region_name="us-east-1")
         client.create_table(
             TableName="fareflare-tests",
             BillingMode="PAY_PER_REQUEST",
