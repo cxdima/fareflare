@@ -111,6 +111,14 @@ def test_what_never_changes_a_price_is_left_out_of_the_target(flight_url):
     }
 
 
+def test_the_visit_google_adds_to_an_address_is_never_part_of_the_flight(flight_url):
+    # Copied from the address bar on two visits that Google had added these to.
+    first = import_link(flight_url + "&sei=Zm9vYmFyYmF6cXV4&sgst=1.first-visit")
+    second = import_link(flight_url + "&sei=cXV1eGNvcmdlZ3JhdWx0&sgst=1.second-visit")
+    assert first == second == import_link(flight_url)
+    assert "sei" not in first["url"] and "sgst" not in first["url"]
+
+
 def test_unknown_query_and_protobuf_fields_are_preserved_conservatively(flight_url):
     future = import_link(flight_url + "&futureFareOption=1")
     assert future["id"] != import_link(flight_url)["id"]

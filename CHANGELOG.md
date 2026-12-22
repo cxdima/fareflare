@@ -46,6 +46,10 @@ Notable changes to Fareflare. The format follows
 
 ### Fixed
 
+- **The visit Google adds to an address is not part of the flight.** Google now adds
+  `sei` and `sgst` to some addresses. Fareflare counted them as part of the flight, so
+  the same flight could be checked twice, with separate price histories, and kept them
+  in the address it checks. Both are left out now.
 - **Accounts take turns during a Google outage.** A large batch of new
   flights can no longer fill every shared retry slot. Each round gives
   every account its oldest due flight, combining duplicate flights into

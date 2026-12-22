@@ -526,11 +526,28 @@ occasional `provider_error` is the normal picture. A local
 `python -m fareflare.cli quote <link>` uses the same kind of browser and can fail
 the same way; to tell a refusal from an outage, open the link in a normal browser.
 
+Since 2026-12-16 Google has turned nearly every check away. From December 13 to 15
+(UTC) 750 of 1,113 checks returned a price; from December 17 to 21 it was 23 of
+1,051. No release caused it: the worker had been the same since November 26, and from
+14:00 UTC on December 16 to 11:00 UTC on December 17, before the next release, 7 of
+255 checks returned a price. On December 22 an everyday, signed-in Chrome opened a
+stored link with all its fares on the first load, in an hour when every scheduled
+check met the home page or the robot check. A current headless Chrome on a home
+connection had met the home page too, so neither the browser's age nor the worker's
+network explains it. An unrelated open-source Google Flights client has
+[failed its daily live test](https://github.com/punitarani/fli/issues/291) since the
+same day. Sharing one check every 15 minutes across the service, from December 19, did
+not bring prices back. Google's [robots.txt](https://www.google.com/robots.txt) also
+asks automated clients not to load `/travel/flights/booking` or
+`/travel/flights/search`. Fareflare does not answer human checks or disguise its
+browser, so no setting here ends such a refusal: dependable prices need Google to
+accept these checks again, or another source of fares.
+
 When Google turns the browser away, the check fails as `challenge` (its robot
 check: the `/sorry` page, which arrives as HTTP 429 with a reCAPTCHA, or "unusual
 traffic" on a flights page), `provider_error` or `flights_home` (see above),
 `consent_required` or `login_required`. Nobody can clear these for the worker's
-browser, and they pass by themselves: on 2026-11-16 two flights met a challenge,
+browser. An isolated one passes by itself: on 2026-11-16 two flights met a challenge,
 and the same worker environments checked other flights normally a few minutes
 before and after. A refusal ends collection for that run. Each failed or
 interrupted check becomes due again after 15 minutes (`RETRY_SECONDS`).

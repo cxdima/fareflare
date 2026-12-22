@@ -156,7 +156,8 @@ SEARCH_PAGE = 2  # Google's search and booking pages, as opposed to its home pag
 #   language  the page language; every page is read in US English
 #   view      how the page is shown: the order of results, or the session and price
 #             a booking page was opened from (a booking page opens from tfs alone)
-#   browser   which browser, or which signed-in account, opened the link
+#   browser   which browser, signed-in account or visit opened the link: Google adds sei
+#             and sgst to some addresses, and the same page opens without them
 #   tracking  where the click came from, including gsas on links Google builds itself
 # Facts and unknown parameters stay in a target and in the address it is checked at;
 # the rest never changes a price.
@@ -171,6 +172,8 @@ PARAMETERS: dict[str, str] = {
     "biw": "browser",
     "bih": "browser",
     "rlz": "browser",
+    "sei": "browser",
+    "sgst": "browser",
     "sa": "tracking",
     "ved": "tracking",
     "source": "tracking",

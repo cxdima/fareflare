@@ -269,7 +269,10 @@ def _link(itinerary, **params):
 # Context that never changes a price, in the forms Google and browsers add it.
 _CONTEXT = st.dictionaries(
     st.sampled_from(
-        ["hl", "tfu", "authuser", "client", "biw", "sa", "ved", "source", "sxsrf", "utm_source"]
+        [
+            *("hl", "tfu", "authuser", "client", "biw", "sei", "sgst"),
+            *("sa", "ved", "source", "sxsrf", "utm_source"),
+        ]
     ),
     st.text("abcdefXYZ0123456789-_", min_size=1, max_size=12),
     max_size=6,
