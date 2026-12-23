@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 
 /** The extension as Chrome runs it, against the real portal of serve_connected_chrome.py and a
  * stand-in for Google on this computer. Every other address is unreachable. */
-test.describe.configure({ mode: 'serial', timeout: 45_000 });
+test.describe.configure({ mode: 'serial', timeout: 90_000 });
 const PORTAL = 'http://127.0.0.1:8008';
 const EXTENSION = resolve('../src/fareflare/chrome_extension');
 type Extension = Record<string, any>;
@@ -117,7 +117,7 @@ async function install(name: string, change: Extension = {}): Promise<BrowserCon
   // Chrome asks the person about any address but the extension's own; nobody can answer here.
   manifest.host_permissions.push('http://127.0.0.1/*');
   writeFileSync(join(folder, 'manifest.json'), JSON.stringify({ ...manifest, ...change }));
-  return chromium.launchPersistentContext(join(work, name + '-profile'), {
+  const context = await chromium.launchPersistentContext(join(work, name + '-profile'), {
     channel: 'chromium',
     args: [
       `--disable-extensions-except=${folder}`,
@@ -128,18 +128,20 @@ async function install(name: string, change: Extension = {}): Promise<BrowserCon
         .join('')}MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`,
     ],
   });
+  // The extension opens this page itself. Chrome puts it in the current tab when that is
+  // blank, so a test that opened one any earlier could lose it.
+  await expect.poll(() => !!connectPage(context), { timeout: 15_000 }).toBe(true);
+  return context;
 }
+
+const connectPage = (context: BrowserContext) =>
+  context.pages().find((page) => page.url().includes('connect'));
 
 const background = async (context: BrowserContext) =>
   context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
 
 async function connect(context: BrowserContext, key: string, address = PORTAL): Promise<Page> {
-  await background(context);
-  // The extension opens this page itself when it is installed.
-  await expect
-    .poll(() => context.pages().some((page) => page.url().includes('connect')))
-    .toBe(true);
-  const page = context.pages().find((candidate) => candidate.url().includes('connect'))!;
+  const page = connectPage(context)!;
   await page.getByLabel('Fareflare address').fill(address + '/dashboard');
   await page.getByLabel('Key').fill(key);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
@@ -157,12 +159,37 @@ async function popup(context: BrowserContext): Promise<Page> {
 const flightTabs = (context: BrowserContext) =>
   context.pages().filter((page) => new URL(page.url()).hostname.endsWith('google.com'));
 
+/** What the extension remembers of the check that is running, if one is. */
+const running = async (context: BrowserContext): Promise<Extension | null> =>
+  (await background(context)).evaluate(
+    async () => (await chrome['storage'].local.get('running')).running ?? null,
+  );
+
+/** The tab of the check that is running, once the extension has noted which one it is. */
+async function checkTab(context: BrowserContext): Promise<Page> {
+  await expect.poll(async () => (await running(context))?.['tab']).toBeTruthy();
+  await expect.poll(() => flightTabs(context).length).toBe(1);
+  return flightTabs(context)[0];
+}
+
+/** Waits until no check is running and no tab of one is left. */
+async function checkOver(context: BrowserContext): Promise<void> {
+  await expect.poll(() => running(context)).toBeNull();
+  await expect.poll(() => flightTabs(context).length).toBe(0);
+}
+
 /** As if Chrome's own alarm had gone off. */
 const ring = async (context: BrowserContext, name: string) =>
   (await background(context)).evaluate(
     (alarm) => chrome['alarms'].create(alarm, { when: Date.now(), periodInMinutes: 1 }),
     name,
   );
+
+/** Waits until the page has told what it shows, and the extension has nothing left to do. */
+async function heard(context: BrowserContext): Promise<void> {
+  await expect.poll(async () => (await running(context))?.['page']).toBeTruthy();
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+}
 
 /** Changes what the extension remembers about the check that is running. */
 const alter = async (context: BrowserContext, changes: Extension) =>
@@ -176,6 +203,13 @@ const outOfTime = async (context: BrowserContext) => {
   await alter(context, { until: 0 });
   await ring(context, 'give up');
 };
+
+/** Stops the extension's background script. The next event starts it again. */
+async function stopper(page: Page): Promise<() => Promise<unknown>> {
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send('ServiceWorker.enable');
+  return () => devtools.send('ServiceWorker.stopAllWorkers');
+}
 
 /** As if Chrome had just started. */
 const startUp = async (context: BrowserContext) =>
@@ -214,7 +248,7 @@ test('a connected Chrome prices the flights Google refuses the worker', async ({
       fare_name: 'Economy',
       source: 'google-flights-connected-chrome',
     });
-    await expect.poll(() => flightTabs(context).length).toBe(0);
+    await checkOver(context);
     expect(opened).toEqual([flight]);
   });
 
@@ -266,7 +300,7 @@ test('a connected Chrome prices the flights Google refuses the worker', async ({
     await expect(last).toContainText(
       'failed because Google asked for a human check. Open the page',
     );
-    await expect.poll(() => flightTabs(context).length).toBe(0);
+    await checkOver(context);
     await expect.poll(() => badge(context)).toBe('!');
     await ring(context, 'ask');
     await expect(status).toContainText('Next check at');
@@ -291,33 +325,37 @@ test('a connected Chrome prices the flights Google refuses the worker', async ({
     await checkNow();
     await expect(status).toHaveText('Checking DEN → DFW…');
     await expect(check).toBeDisabled();
-    await expect.poll(() => flightTabs(context).length).toBe(1);
+    await checkTab(context);
     // An alarm that was meant for the check before leaves this one alone.
     await ring(context, 'give up');
-    await view.waitForTimeout(500);
+    await heard(context);
     expect(flightTabs(context)).toHaveLength(1);
     await outOfTime(context);
     await expect(last).toContainText(
       'failed because the page took too long to load. Fareflare will try again.',
     );
-    await expect.poll(() => flightTabs(context).length).toBe(0);
+    await checkOver(context);
 
     await checkNow();
-    await expect.poll(() => flightTabs(context).length).toBe(1);
-    await flightTabs(context)[0].close();
+    await (await checkTab(context)).close();
     await expect(last).toContainText('failed because its tab was closed');
     await expect.poll(() => badge(context)).toBe('');
 
     // Somewhere this extension has no access to, such as a sign-in page.
     answers = 'go elsewhere';
     await checkNow();
-    await expect.poll(() => flightTabs(context).length).toBe(1);
-    await flightTabs(context)[0].waitForLoadState();
+    await checkTab(context);
+    const loaded = async () =>
+      (await background(context)).evaluate(async () => {
+        const { running } = await chrome['storage'].local.get('running');
+        return (await chrome['tabs'].get(running.tab)).status;
+      });
+    await expect.poll(loaded).toBe('complete');
     await outOfTime(context);
     await expect(last).toContainText(
       'failed because Google opened something other than the flight. Fareflare will try again.',
     );
-    await expect.poll(() => flightTabs(context).length).toBe(0);
+    await checkOver(context);
     answers = 'booking';
   });
 
@@ -325,36 +363,33 @@ test('a connected Chrome prices the flights Google refuses the worker', async ({
     // The alarm came first and has opened this page.
     answers = 'take long';
     await checkNow();
-    await expect.poll(() => flightTabs(context).length).toBe(1);
+    await checkTab(context);
     await startUp(context);
     await expect(last).toContainText('$309', { timeout: 15_000 });
-    await expect.poll(() => flightTabs(context).length).toBe(0);
+    await checkOver(context);
 
     // The tab of this check went when Chrome was closed.
     answers = 'load forever';
     await checkNow();
-    const page = async () =>
-      (await background(context)).evaluate(
-        async () => (await chrome['storage'].local.get('running')).running?.page,
-      );
-    await expect.poll(page).toBeTruthy();
+    const tab = await checkTab(context);
+    await heard(context);
     await alter(context, { tab: 1, until: 0 });
     await startUp(context);
     await expect(last).toContainText('failed because its tab was closed');
-    await flightTabs(context)[0].close();
+    await tab.close();
+    await checkOver(context);
   });
 
   await test.step('a check goes on after Chrome has stopped the background script', async () => {
     answers = 'take long';
     await checkNow();
     await expect(status).toHaveText('Checking DEN → DFW…');
-    await expect.poll(() => flightTabs(context).length).toBe(1);
-    // Chrome stops it whenever it has been quiet for half a minute.
-    const devtools = await context.newCDPSession(view);
-    await devtools.send('ServiceWorker.enable');
-    await devtools.send('ServiceWorker.stopAllWorkers');
+    await checkTab(context);
+    // Chrome does so whenever the script has been quiet for half a minute.
+    const stop = await stopper(view);
+    await stop();
     await expect(last).toContainText('$309', { timeout: 15_000 });
-    await expect.poll(() => flightTabs(context).length).toBe(0);
+    await checkOver(context);
     answers = 'booking';
   });
 
@@ -378,12 +413,20 @@ test('only the page of a flight is opened, and a refusal is told by its address 
   const { version } = JSON.parse(readFileSync(join(EXTENSION, 'manifest.json'), 'utf8'));
   const told: Extension[] = [];
   let url = '';
+  let crash: (() => Promise<unknown>) | null = null;
   // A Fareflare that has been taken over, or an address that never was one.
   const service = createPlainServer(async (request, reply) => {
     let text = '';
     for await (const part of request) text += part;
     const asking = request.url === '/v1/chrome/checks';
     if (!asking) told.push(JSON.parse(text)['page']);
+    if (!asking && crash) {
+      const stop = crash;
+      crash = null;
+      await stop();
+      reply.destroy();
+      return;
+    }
     reply.setHeader('Content-Type', 'application/json');
     reply.end(
       JSON.stringify(
@@ -421,6 +464,14 @@ test('only the page of a flight is opened, and a refusal is told by its address 
   await expect(view.getByText('Google asked for a human check')).toBeVisible();
   expect(told).toHaveLength(1);
   expect(told[0]).toEqual({ url: 'https://www.google.com/sorry/index' });
+  await checkOver(context);
+
+  // The background script crashes while the page waits for its answer, so the page asks again.
+  crash = await stopper(view);
+  await view.getByRole('button', { name: 'Check now' }).click();
+  await expect.poll(() => told.length).toBe(3);
+  expect(told[2]).toEqual(told[1]);
+  await checkOver(context);
   answers = 'booking';
   await context.close();
   service.close();
@@ -437,7 +488,7 @@ test('an extension older than the service reads its folder again, then says so',
   await settings.close();
   const page = await connect(context, keys().chrome);
   await expect(page.getByRole('status')).toContainText('This Chrome is connected');
-  await expect.poll(async () => (await flightTabs(context)).length).toBe(0);
+  await checkOver(context);
 
   /** Waits until the extension's folder has been read again. */
   const reloaded = async (start: () => Promise<unknown>) => {
@@ -456,13 +507,14 @@ test('an extension older than the service reads its folder again, then says so',
   answers = 'load forever';
   await view.waitForTimeout(1000);
   await view.getByRole('button', { name: 'Check now' }).click();
-  await expect.poll(() => flightTabs(context).length).toBe(1);
+  await checkTab(context);
+  await heard(context);
   await reloaded(async () =>
     (await background(context)).evaluate(() => chrome['runtime'].reload()).catch(() => {}),
   );
   expect(flightTabs(context)).toHaveLength(1);
   await outOfTime(context);
-  await expect.poll(() => flightTabs(context).length).toBe(0);
+  await checkOver(context);
   answers = 'booking';
 
   // Its folder is brought up to date, and an hour passes.

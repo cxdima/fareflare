@@ -4,8 +4,19 @@
 // reads nothing.
 (async () => {
   const flights = /^\/travel\/flights(\/booking|\/search)?$/;
-  // No answer means that the extension was reloaded or removed.
-  const wanted = (page) => chrome.runtime.sendMessage({ page }).catch(() => false);
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 500));
+  /** Whether to go on. The answer is lost when the background script stops before it gives one,
+   * so it is asked for again. An extension that was reloaded or removed has no id here. */
+  async function wanted(page) {
+    while (chrome.runtime?.id) {
+      try {
+        return await chrome.runtime.sendMessage({ page });
+      } catch {
+        await pause();
+      }
+    }
+    return false;
+  }
   if (!(await wanted(null))) return;
   let sent = '';
   for (;;) {
@@ -22,6 +33,6 @@
       sent = text;
       if (!(await wanted(page))) return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await pause();
   }
 })();
