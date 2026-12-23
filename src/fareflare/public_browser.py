@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import tempfile
 import time
 from collections.abc import Callable
@@ -66,9 +67,9 @@ _BROWSER_GONE = frozenset({"session_lost", "disconnected", "tab_crashed"})
 _launches = 0
 
 
-# What a page showed when the price summary never appeared, as fixed labels. The
-# text itself can describe a trip and is never logged; these names say only which
-# parts of the booking page had rendered and whether it carried a known notice.
+# What a page showed instead of its prices, as fixed labels. The text itself can
+# describe a trip and is never logged; these names say only which parts of the page
+# had rendered and whether it carried a known notice.
 _PAGE_SIGNS = (
     ("selected_flights", "selected flights"),
     ("booking_options", "booking options"),
@@ -85,12 +86,22 @@ _PAGE_SIGNS = (
     ("sold_out", "sold out"),
     ("went_wrong", "something went wrong"),
     ("try_again", "try again"),
+    # With the first two, what ``_home_page`` goes by. A timeout that shows a home page
+    # heading usually means a version of that page the collector does not know yet.
+    ("home_title", "find and book cheap flights"),
+    ("to_anywhere", "to anywhere"),
+    ("results_returned", "results returned"),
 )
 
 
-def _page_signs(text: str) -> str:
-    lowered = text.lower()
-    return ",".join(label for label, phrase in _PAGE_SIGNS if phrase in lowered) or "none"
+def _timeout_detail(shown: str | None, waiting: str) -> str:
+    """How a timeout's log line ends: what the page held while its link was opening, as
+    labels and a rounded length, or else what was still missing."""
+    if shown is None:
+        return f"waiting={waiting}"
+    lowered = shown.lower()
+    signs = ",".join(label for label, phrase in _PAGE_SIGNS if phrase in lowered) or "none"
+    return f"page={signs} chars={len(shown) // 100 * 100}"
 
 
 # Google Flights sometimes answers a valid link with its own error page ("Oops,
@@ -105,13 +116,18 @@ class _Fallback(Enum):
     HOME = auto()
 
 
+# Google can name where the visitor seems to be: "Find cheap flights from United States
+# to anywhere".
+_HOME_HEADING = re.compile(r"find cheap flights (?:from .{1,80} )?to anywhere")
+
+
 def _home_page(text: str) -> bool:
     # The location can still be /booking with the exact itinerary token.
     # "Price insights" alone is common to both the landing and booking pages.
     text = " ".join(text.lower().split())
     return (
         "find and book cheap flights worldwide and track prices" in text
-        and "find cheap flights to anywhere" in text
+        and _HOME_HEADING.search(text) is not None
         and "selected flights" not in text
         and "booking options" not in text
         and "results returned" not in text
@@ -415,7 +431,7 @@ class PublicGoogleFlightsProvider:
             raise QuoteUnavailable("itinerary_changed")
         deadline = _CollectionDeadline()
         phase = "browser_start"
-        shown = ""  # The page text last seen while waiting for the price summary.
+        shown: str | None = None  # The page text last seen while the link is opening.
         waiting = "page"  # What the page last lacked while its price was being verified.
         try:
             driver = batch.browser_for(target)
@@ -429,7 +445,7 @@ class PublicGoogleFlightsProvider:
 
             phase = "summary"
             _opened(batch, driver, target, deadline, ready)
-            phase = "details"
+            phase, shown = "details", None
             details = driver.find_elements(By.CSS_SELECTOR, 'button[aria-label^="Flight details."]')
             details = [button for button in details if button.is_displayed()]
             if len(details) != len(target["segments"]):
@@ -476,16 +492,8 @@ class PublicGoogleFlightsProvider:
         except QuoteUnavailable:
             raise
         except TimeoutException:
-            if phase == "summary":
-                # Says what the page held instead of a price, without quoting it:
-                # an empty shell, flights without booking options, or a notice.
-                log.warning(
-                    "Public browser timeout phase=summary page=%s chars=%d",
-                    _page_signs(shown),
-                    len(shown) // 100 * 100,
-                )
-            else:
-                log.warning("Public browser timeout phase=%s waiting=%s", phase, waiting)
+            detail = _timeout_detail(shown, waiting)
+            log.warning("Public browser timeout phase=%s %s", phase, detail)
             raise QuoteUnavailable("timeout") from None
         except (WebDriverException, TypeError, KeyError, IndexError) as exc:
             # WebDriver diagnostics can contain page data; return only stable codes.
@@ -510,6 +518,7 @@ class PublicGoogleFlightsProvider:
         deadline = _CollectionDeadline()
 
         phase = "search_navigation"
+        shown: str | None = None  # The page text last seen while the link is opening.
         waiting = "page"  # What the page last lacked while its price was being verified.
         try:
             driver = batch.load(batch.browser_for(target), target, deadline)
@@ -519,7 +528,9 @@ class PublicGoogleFlightsProvider:
             ) -> _WaitResult:
                 return deadline.wait(driver, condition)
 
-            def page_ready(browser, _text):
+            def page_ready(browser, text):
+                nonlocal shown
+                shown = text
                 return [
                     button
                     for button in browser.find_elements(
@@ -529,6 +540,7 @@ class PublicGoogleFlightsProvider:
                 ]
 
             sort = _opened(batch, driver, target, deadline, page_ready)[0]
+            shown = None
             if sort.get_attribute("aria-label") != "Sorted by price, Change sort order.":
                 driver.set_page_load_timeout(deadline.remaining(20))
                 sort.click()
@@ -668,7 +680,8 @@ class PublicGoogleFlightsProvider:
         except QuoteUnavailable:
             raise
         except TimeoutException:
-            log.warning("Public search timeout phase=%s waiting=%s", phase, waiting)
+            detail = _timeout_detail(shown, waiting)
+            log.warning("Public search timeout phase=%s %s", phase, detail)
             raise QuoteUnavailable("timeout") from None
         except (WebDriverException, TypeError, KeyError, IndexError, ValueError) as exc:
             log.warning(

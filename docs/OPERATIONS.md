@@ -505,21 +505,30 @@ Fareflare used to wait for the mark on every page. From December 8 to 22, 2026 n
 300 checks loaded a complete page and timed out, almost all of them for one flight. It
 had no Basic fare on sale when its page was opened on December 22.
 
-A route search writes the same as `Public search timeout`. Its results page still has
-to say "Economy (exclude Basic)". For some routes, such as Guangzhou to Tokyo, Google
-writes only "Economy". Such a search never gets a price and logs
+A route search writes the same as `Public search timeout`, with
+`phase=search_navigation` while its results page opens. That page still has to say
+"Economy (exclude Basic)". For some routes, such as Guangzhou to Tokyo, Google writes
+only "Economy". Such a search never gets a price and logs
 `phase=search_results waiting=incomplete_trip_context`. A chosen flight on the same
 route is priced.
 
 Google can render its generic Flights home page at the full booking or search
 address. This used to look like a summary timeout with `page=price_insights`.
 That phrase also appears on valid booking pages. The worker looks for two
-home page headings, waits three seconds and checks again. If both remain,
+home page headings, one of which can name a place ("Find cheap flights from United
+States to anywhere"), waits three seconds and checks again. If both remain,
 it reloads the original validated link once within the same deadline. If Google
 also refused the previous check for that flight, the worker skips this extra
 request. A persistent home page is reported as `flights_home` with `signal=home_page`.
 After selecting a result from a route search it never replays the search or
 uses the result row alone as a quote.
+
+From December 16 to 23, 2026, about 90 checks timed out on a page as long as the version
+that names a place (`page=price_insights chars=2400`). The log could not confirm that it
+was that page, so a timeout while the link opens now also shows `home_title` and
+`to_anywhere` for the two headings and `results_returned` for a list of results. A
+timeout with either heading usually means a home page that the worker does not recognize
+yet. It can also be a known one whose reload never finished.
 
 Google Flights often answers a valid link with its own error page: "Oops,
 something went wrong." above a Reload button. Before it was handled it ended

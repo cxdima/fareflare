@@ -70,6 +70,13 @@ Notable changes to Fareflare. The format follows
 - **Release checks catch unreadable dashboard files.** The build makes the
   public site readable by Lambda even when the operator uses a private file
   creation mask. The API check now runs as an unprivileged user.
+- **The Google Flights home page is recognized when it names a place.** Its heading can
+  read "Find cheap flights from United States to anywhere". Fareflare used to wait 25
+  seconds on that page and log a timeout. Now it treats it like any other home page: it
+  reopens the link once, and reports a refusal only if the page is still there.
+- **Timeouts say more about the page.** They name the home page headings they saw, in case
+  Google words them another way. A route search that times out while its link opens now
+  says what the page held, as a chosen flight's check does.
 - **Price checks recognize the Google Flights home page.** Google can show
   its home page at a valid booking address. Fareflare gives the page time to
   settle, then reopens the verified link once unless Google also refused the

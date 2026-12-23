@@ -250,6 +250,24 @@ def test_timeout_diagnostic_identifies_phase_without_page_data(browser, caplog):
         ("We could not load prices. Try again later", "try_again", 0),
         ("Prices are currently unavailable", "unavailable", 0),
         ("Getting prices private customer details", "getting_prices", 0),
+        # Close to Google's home page, but the collector needs both headings and no results.
+        (
+            "Find and book cheap flights private\nFind cheap flights to anywhere\nPrice insights",
+            "price_insights,home_title,to_anywhere",
+            0,
+        ),
+        (
+            "Find and book cheap flights worldwide and track prices\n"
+            "Cheap flights from private to anywhere\nPrice insights",
+            "price_insights,home_title,to_anywhere",
+            100,
+        ),
+        (
+            "Find and book cheap flights worldwide and track prices\n"
+            "Find cheap flights to anywhere\n12 results returned.",
+            "home_title,to_anywhere,results_returned",
+            100,
+        ),
         ("", "none", 0),
         ("private customer details " * 20, "none", 500),
     ],
@@ -264,6 +282,14 @@ def test_a_summary_timeout_names_what_the_page_held_without_quoting_it(
     assert f"Public browser timeout phase=summary page={signs} chars={chars}" in caplog.text
     for private in ("Denver", "UA 414", "$309", "private", "customer", "Oops", "Prices are"):
         assert private not in caplog.text
+
+
+def test_a_link_that_never_loads_is_not_described_as_a_blank_page(browser, caplog):
+    driver, _, target = browser
+    driver.get.side_effect = TimeoutException()
+    with pytest.raises(QuoteUnavailable, match="timeout"):
+        PublicGoogleFlightsProvider().collect(target)
+    assert "Public browser timeout phase=navigation waiting=page\n" in caplog.text
 
 
 def test_a_timeout_after_the_summary_keeps_its_own_phase(browser, polling_wait, caplog):
@@ -284,13 +310,16 @@ ERROR_PAGE = (
     "Location\u200bUnited States\nCurrency\u200bUSD\nPrivacy\nTerms"
 )
 
-# Google can keep the booking URL and render its generic Flights landing page.
+# Google can keep the booking URL and render its generic Flights landing page. The worker's
+# browser showed the first version's headings in December 2026, and an everyday Chrome the
+# second's.
 FLIGHTS_HOME = (
     "Flights\nOne way\nEconomy\nSearch\n"
     "Find and book cheap flights worldwide and track prices\n"
     "Find cheap flights to anywhere\nKnow when to book with price insights\n"
     "Explore flights\nprivate page text"
 )
+FLIGHTS_HOME_NAMING_A_PLACE = FLIGHTS_HOME.replace("flights to", "flights from United States to")
 
 
 @pytest.fixture
@@ -339,9 +368,10 @@ def test_an_outage_probe_still_checks_full_fare_evidence(browser):
         provider.collect_probe(target)
 
 
-def test_a_persistent_homepage_gets_one_retry_of_the_validated_booking_link(browser, pauses):
+@pytest.mark.parametrize("home", [FLIGHTS_HOME, FLIGHTS_HOME_NAMING_A_PLACE])
+def test_a_persistent_homepage_gets_one_retry_of_the_validated_booking_link(browser, pauses, home):
     driver, _, target = browser
-    show_in_turn(driver, FLIGHTS_HOME)
+    show_in_turn(driver, home)
     with PublicGoogleFlightsProvider().batch() as batch:
         reading = batch.collect(target)
         assert batch.page_reloads == 1

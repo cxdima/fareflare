@@ -256,6 +256,43 @@ def test_search_price_change_is_not_recorded_without_agreement_with_results(
     driver.quit.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    "body,held",
+    [
+        (
+            "Find and book cheap flights private\nKnow when to book with price insights",
+            "page=price_insights,home_title chars=0",
+        ),
+        ("", "page=none chars=0"),
+    ],
+)
+def test_a_search_timeout_names_what_the_page_held_while_opening(
+    search_browser, caplog, body, held
+):
+    _, target, driver, _, _, _, _, _ = search_browser
+    driver.find_element.return_value.text = body
+    driver.find_elements.side_effect = lambda by, selector: []
+    with pytest.raises(QuoteUnavailable, match="timeout"):
+        PublicGoogleFlightsProvider().collect(target)
+    assert f"Public search timeout phase=search_navigation {held}\n" in caplog.text
+    assert "private" not in caplog.text
+
+
+@pytest.mark.parametrize("stuck", ["loading the link", "opening the sort menu"])
+def test_a_search_timeout_describes_only_a_page_that_is_still_opening(
+    search_browser, caplog, stuck
+):
+    _, target, driver, _, _, _, _, _ = search_browser
+    if stuck == "loading the link":
+        driver.get.side_effect = TimeoutException()
+    else:
+        sort = driver.find_elements("css selector", 'button[aria-label^="Sorted by"]')[0]
+        sort.get_attribute.return_value = "Sorted by top flights, Change sort order."
+    with pytest.raises(QuoteUnavailable, match="timeout"):
+        PublicGoogleFlightsProvider().collect(target)
+    assert "Public search timeout phase=search_navigation waiting=page\n" in caplog.text
+
+
 def test_a_search_timeout_names_what_the_results_lacked(search_browser, polling_wait, caplog):
     data, target, driver, _, _, select, _, _ = search_browser
     # On some routes Google does not say whether its results count Basic fares.
