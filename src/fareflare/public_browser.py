@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import tempfile
 import time
 from collections.abc import Callable
 from contextlib import ExitStack, contextmanager, suppress
 from enum import Enum, auto
-from pathlib import Path
 from typing import Literal, TypeVar
+from urllib.parse import urlsplit
 
 from selenium import webdriver
 from selenium.common.exceptions import TimeoutException, WebDriverException
@@ -21,18 +22,13 @@ from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.support.ui import WebDriverWait
 
 from fareflare.contracts import CURRENCIES
-from fareflare.google_pages import (
-    PENDING_QUOTE_CODES,
-    Refused,
-    booking_price,
-    check_address,
-    check_text,
-    error_page,
-    home_page,
-    timeout_detail,
-)
 from fareflare.links import LANGUAGE, import_link
-from fareflare.public_quotes import PageEvidence, QuoteUnavailable, supported_target
+from fareflare.public_quotes import (
+    PageEvidence,
+    QuoteUnavailable,
+    supported_target,
+    verified_reading,
+)
 from fareflare.refusals import LinkRefused
 from fareflare.service import Reading
 
@@ -69,7 +65,49 @@ _BROWSER_GONE = frozenset({"session_lost", "disconnected", "tab_crashed"})
 # Browsers started by this process. A Lambda environment keeps its process, so
 # this tells the first launch in a new environment from every later one.
 _launches = 0
-# Google's error page usually gives way to the trip when the same link is loaded again.
+
+
+# What a page showed instead of its prices, as fixed labels. The text itself can
+# describe a trip and is never logged; these names say only which parts of the page
+# had rendered and whether it carried a known notice.
+_PAGE_SIGNS = (
+    ("selected_flights", "selected flights"),
+    ("booking_options", "booking options"),
+    ("lowest_total", "lowest total price"),
+    ("cheapest_match", "cheapest option matching your search"),
+    ("left_out", "continue anyway"),
+    ("price_insights", "price insights"),
+    ("getting_prices", "getting prices"),
+    ("loading", "loading"),
+    ("no_results", "no results"),
+    ("no_options", "no booking options"),
+    ("unavailable", "unavailable"),
+    ("no_longer_available", "no longer available"),
+    ("sold_out", "sold out"),
+    ("went_wrong", "something went wrong"),
+    ("try_again", "try again"),
+    # With the first two, what ``_home_page`` goes by. A timeout that shows a home page
+    # heading usually means a version of that page the collector does not know yet.
+    ("home_title", "find and book cheap flights"),
+    ("to_anywhere", "to anywhere"),
+    ("results_returned", "results returned"),
+)
+
+
+def _timeout_detail(shown: str | None, waiting: str) -> str:
+    """How a timeout's log line ends: what the page held while its link was opening, as
+    labels and a rounded length, or else what was still missing."""
+    if shown is None:
+        return f"waiting={waiting}"
+    lowered = shown.lower()
+    signs = ",".join(label for label, phrase in _PAGE_SIGNS if phrase in lowered) or "none"
+    return f"page={signs} chars={len(shown) // 100 * 100}"
+
+
+# Google Flights sometimes answers a valid link with its own error page ("Oops,
+# something went wrong." above a Reload button). It appears within a second and
+# stays, so waiting cannot help; loading the same link again usually does.
+_GOOGLE_ERROR = "something went wrong"
 _ERROR_PAGE_RELOADS = 2
 
 
@@ -78,10 +116,60 @@ class _Fallback(Enum):
     HOME = auto()
 
 
-# How a booking page is read, shared with the Chrome extension.
-_SNAPSHOT = (
-    Path(__file__).with_name("chrome_extension") / "snapshot.js"
-).read_text() + "return bookingSnapshot();"
+# Google can name where the visitor seems to be: "Find cheap flights from United States
+# to anywhere".
+_HOME_HEADING = re.compile(r"find cheap flights (?:from .{1,80} )?to anywhere")
+
+
+def _home_page(text: str) -> bool:
+    # The location can still be /booking with the exact itinerary token.
+    # "Price insights" alone is common to both the landing and booking pages.
+    text = " ".join(text.lower().split())
+    return (
+        "find and book cheap flights worldwide and track prices" in text
+        and _HOME_HEADING.search(text) is not None
+        and "selected flights" not in text
+        and "booking options" not in text
+        and "results returned" not in text
+    )
+
+
+# Scope prices to the summary and the booking options' own buttons, which say what they
+# sell. Never take another dollar amount from the page or click a booking button.
+_SNAPSHOT = r"""
+const norm = s => s.replace(/\s+/g, ' ').trim();
+const leaves = [...document.querySelectorAll('body *')].filter(e => !e.children.length);
+const visible = e => !!e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+const totals = leaves.filter(e => norm(e.textContent) === 'Lowest total price' && visible(e));
+const prices = totals.flatMap(e => [...(e.closest('[role="text"]')?.querySelectorAll('[aria-label]') || [])]
+    .filter(visible).map(n => n.getAttribute('aria-label')));
+const offers = [...document.querySelectorAll('button[aria-label^="Continue to book with "]')].filter(visible);
+const markers = leaves.filter(e => norm(e.textContent) === 'Cheapest option matching your search' && visible(e));
+const matching = markers.flatMap(marker => {
+    for (let node = marker.parentElement; node && node !== document.body; node = node.parentElement) {
+        const buttons = offers.filter(e => node.contains(e));
+        if (buttons.length > 1) return [];
+        if (buttons.length === 1) return [buttons[0].getAttribute('aria-label')];
+    }
+    return [];
+});
+const headings = [...document.querySelectorAll('h2')].filter(e => norm(e.textContent) === 'Selected flights');
+// Observed selected-itinerary container; missing/changed structure fails closed.
+const section = headings.length === 1 ? headings[0].closest('[jsname="QKujQ"]') : null;
+return {
+    url: location.href,
+    body: document.body.innerText,
+    summary_prices: prices,
+    matching_options: matching,
+    selected_text: (section?.innerText || '').split('\nBooking options\n')[0],
+    flight_numbers: section ? [...section.querySelectorAll('[jsname="lVbzR"] span')]
+        .filter(e => visible(e) && /^[A-Z0-9]{2,3} \d{1,5}[A-Z]?$/.test(norm(e.textContent)))
+        .map(e => norm(e.textContent)) : [],
+    departure_dates: section ? [...section.querySelectorAll('[data-outbound-date]')]
+        .map(e => e.getAttribute('data-outbound-date')) : [],
+    offers: offers.map(e => ({label: e.getAttribute('aria-label'), button: norm(e.textContent)}))
+};
+"""
 
 # Called with the name Google's accessible labels give the search's currency.
 _SEARCH_SNAPSHOT = r"""
@@ -155,10 +243,41 @@ def anonymous_browser(chrome_binary: str | None = None, chromedriver: str | None
                     driver.quit()
 
 
+class _Refused(QuoteUnavailable):
+    """Google turned the browser away; ``signal`` is a fixed name for what showed it."""
+
+    def __init__(self, code: str, signal: str):
+        super().__init__(code)
+        self.signal = signal
+
+
+def _check_text(text: str) -> None:
+    """Google's robot check can also arrive as text on a flights address."""
+    if "unusual traffic" in text.lower():
+        raise _Refused("challenge", "unusual_traffic")
+
+
+def _check_page(driver) -> None:
+    parts = urlsplit(driver.current_url)
+    if parts.hostname == "consent.google.com":
+        raise _Refused("consent_required", "consent_page")
+    if parts.hostname == "accounts.google.com":
+        raise _Refused("login_required", "sign_in_page")
+    if parts.path.startswith("/sorry"):
+        raise _Refused("challenge", "sorry_page")
+    if (
+        parts.scheme != "https"
+        or parts.hostname not in ("google.com", "www.google.com")
+        or parts.path
+        not in ("/travel/flights", "/travel/flights/booking", "/travel/flights/search")
+    ):
+        raise QuoteUnavailable("unexpected_page")
+
+
 def _checked_body(browser: WebDriver) -> str:
-    check_address(browser.current_url)
+    _check_page(browser)
     text = browser.find_element(By.TAG_NAME, "body").text
-    check_text(text)
+    _check_text(text)
     return text
 
 
@@ -215,9 +334,9 @@ def _opened[Shown](
         text = _checked_body(browser)
         if result := ready(browser, text):
             return result
-        if home_page(text):
+        if _home_page(text):
             return _Fallback.HOME
-        return error_page(text) and _Fallback.ERROR
+        return _GOOGLE_ERROR in text.lower() and _Fallback.ERROR
 
     reloads = 0
     while isinstance(result := deadline.wait(driver, settled), _Fallback):
@@ -232,7 +351,7 @@ def _opened[Shown](
         if confirmed is not result:
             continue
         if result is _Fallback.HOME and (reloads or not batch.allow_home_reload):
-            raise Refused("flights_home", "home_page")
+            raise _Refused("flights_home", "home_page")
         reloads += 1
         batch.page_reloads += 1
         driver.set_page_load_timeout(deadline.remaining(35))
@@ -260,6 +379,13 @@ def _landed(url: str) -> dict:
     except LinkRefused as refusal:
         log.warning("Landed address refused check=%s", refusal.check)
         raise QuoteUnavailable("unexpected_page") from None
+
+
+# These can occur while an otherwise correct booking page is being updated.
+# Identity, currency parsing and eligibility rules still run on every snapshot.
+_PENDING_QUOTE_CODES = frozenset(
+    {"incomplete_trip_context", "ambiguous_fare", "price_disagreement"}
+)
 
 
 class PublicGoogleFlightsProvider:
@@ -334,20 +460,26 @@ class PublicGoogleFlightsProvider:
 
             def expanded(browser):
                 nonlocal waiting
-                check_address(browser.current_url)
+                _check_page(browser)
                 browser.set_script_timeout(deadline.remaining(10))
                 snapshot = PageEvidence(**browser.execute_script(_SNAPSHOT))
-                price = booking_price(target, snapshot, int(self.clock()))
-                if isinstance(price, Reading):
-                    return price
-                waiting = price
-                return False
+                _check_text(snapshot.body)
+                if len(snapshot.flight_numbers) < len(target["segments"]):
+                    waiting = "flight_numbers"
+                    return False
+                try:
+                    return verified_reading(target, snapshot, int(self.clock()))
+                except QuoteUnavailable as exc:
+                    if exc.code not in _PENDING_QUOTE_CODES:
+                        raise
+                    waiting = exc.code
+                    return False
 
             phase = "evidence"
             reading = deadline.wait(driver, expanded)
             deadline.remaining()
             return reading
-        except Refused as exc:
+        except _Refused as exc:
             # Which sign Google gave and how soon, never the address or the page.
             log.warning(
                 "Public browser refused code=%s signal=%s phase=%s elapsed_ms=%d",
@@ -360,7 +492,7 @@ class PublicGoogleFlightsProvider:
         except QuoteUnavailable:
             raise
         except TimeoutException:
-            detail = timeout_detail(shown, waiting)
+            detail = _timeout_detail(shown, waiting)
             log.warning("Public browser timeout phase=%s %s", phase, detail)
             raise QuoteUnavailable("timeout") from None
         except (WebDriverException, TypeError, KeyError, IndexError) as exc:
@@ -495,9 +627,9 @@ class PublicGoogleFlightsProvider:
 
             def booking_ready(browser):
                 body = _checked_body(browser)
-                if home_page(body):
+                if _home_page(body):
                     # Reopening a route link would lose the verified selection.
-                    raise Refused("flights_home", "home_page")
+                    raise _Refused("flights_home", "home_page")
                 return _booking_ready(body)
 
             wait_for(booking_ready)
@@ -516,10 +648,10 @@ class PublicGoogleFlightsProvider:
 
             def expanded(browser):
                 nonlocal waiting
-                check_address(browser.current_url)
+                _check_page(browser)
                 driver.set_script_timeout(deadline.remaining(10))
                 evidence = PageEvidence(**browser.execute_script(_SNAPSHOT))
-                check_text(evidence.body)
+                _check_text(evidence.body)
                 if not evidence.flight_numbers:
                     waiting = "flight_numbers"
                     return False
@@ -528,7 +660,7 @@ class PublicGoogleFlightsProvider:
                         target, search, selected, evidence, int(self.clock())
                     )
                 except QuoteUnavailable as exc:
-                    if exc.code not in PENDING_QUOTE_CODES:
+                    if exc.code not in _PENDING_QUOTE_CODES:
                         raise
                     waiting = exc.code
                     return False
@@ -536,7 +668,7 @@ class PublicGoogleFlightsProvider:
             reading = wait_for(expanded)
             deadline.remaining()
             return reading
-        except Refused as exc:
+        except _Refused as exc:
             log.warning(
                 "Public search refused code=%s signal=%s phase=%s elapsed_ms=%d",
                 exc.code,
@@ -548,7 +680,7 @@ class PublicGoogleFlightsProvider:
         except QuoteUnavailable:
             raise
         except TimeoutException:
-            detail = timeout_detail(shown, waiting)
+            detail = _timeout_detail(shown, waiting)
             log.warning("Public search timeout phase=%s %s", phase, detail)
             raise QuoteUnavailable("timeout") from None
         except (WebDriverException, TypeError, KeyError, IndexError, ValueError) as exc:
@@ -637,7 +769,7 @@ class _BrowserBatch:
         else:
             # Clear the previous document and anonymous preference state before
             # loading the next explicit URL. A fresh validation still follows.
-            check_address(self._driver.current_url)
+            _check_page(self._driver)
             self._driver.execute_script(
                 "window.stop(); window.localStorage.clear(); window.sessionStorage.clear();"
             )

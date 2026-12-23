@@ -80,7 +80,6 @@ _FAILURE_MEANING = {
     "timeout": "the page took too long to load",
     "flights_home": "Google Flights showed its home page instead of the trip",
     "provider_error": "Google Flights showed an error page",
-    "unexpected_page": "Google opened something other than the flight",
     "browser_start_failed": "the browser could not start",
     "browser_failed": "the browser stopped unexpectedly",
 }

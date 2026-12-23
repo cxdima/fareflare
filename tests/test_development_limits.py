@@ -43,12 +43,12 @@ def test_deleted_accounts_cannot_create_or_collect(store, clock, flight_url):
     store.commit([Document("account:" + tenant, "accounts", {"id": tenant, "status": "active"})])
     service = MonitoringService(store, lambda: clock[0])
     monitor = service.create_monitor(tenant, flight_url, "monitor-first")
-    assert len(service.active_subscribers(monitor["target_id"])) == 1
+    assert len(service._active_subscribers(monitor["target_id"])) == 1
     account = store.get("account:" + tenant)
     store.commit([account.update({**account.data, "status": "deleted"})])
     with pytest.raises(ValueError, match="not active"):
         service.create_monitor(tenant, flight_url, "monitor-second")
-    assert service.active_subscribers(monitor["target_id"]) == []
+    assert service._active_subscribers(monitor["target_id"]) == []
 
     class NeverCollect:
         def collect(self, target) -> Reading:

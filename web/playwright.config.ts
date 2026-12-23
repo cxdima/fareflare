@@ -29,11 +29,5 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 30000,
     },
-    {
-      command: '../.venv/bin/python tests/serve_connected_chrome.py',
-      url: 'http://127.0.0.1:8008/v1/config',
-      reuseExistingServer: false,
-      timeout: 30000,
-    },
   ],
 });

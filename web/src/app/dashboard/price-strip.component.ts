@@ -12,7 +12,7 @@ import {
 } from '@angular/core';
 import { ApiService } from '../core/api.service';
 import { RegionalFormat } from '../core/regional-format';
-import type { Monitor, Page, RecordedPrice } from '../core/types';
+import type { Monitor, Observation, Page } from '../core/types';
 import { STRIP, priceStrip } from './price-strip';
 
 const RECENT = 48;
@@ -38,13 +38,13 @@ export class PriceStripComponent {
   private readonly regional = inject(RegionalFormat);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly controller = new AbortController();
-  private readonly items = signal<RecordedPrice[]>([]);
+  private readonly items = signal<Observation[]>([]);
   private readonly seen = signal(false);
   private loadedFor = -1;
   private near?: IntersectionObserver;
   readonly hatch = computed(() => 'strip-' + this.monitor().id.replace(/[^a-zA-Z0-9_-]/g, ''));
   readonly hatchFill = computed(() => `url(#${this.hatch()})`);
-  readonly view = computed(() => priceStrip(this.items()));
+  readonly view = computed(() => priceStrip(this.items(), this.monitor().interval_seconds));
   readonly since = computed(() => {
     const view = this.view();
     return view ? this.regional.ago(view.first.observed_at, this.now()) : '';
@@ -88,7 +88,7 @@ export class PriceStripComponent {
 
   private async load(): Promise<void> {
     try {
-      const page = await this.api.request<Page<RecordedPrice>>(
+      const page = await this.api.request<Page<Observation>>(
         `/v1/monitors/${this.monitor().id}/history?limit=${RECENT}`,
         { signal: this.controller.signal },
       );

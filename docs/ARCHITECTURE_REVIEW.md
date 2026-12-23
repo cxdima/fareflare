@@ -3,8 +3,7 @@
 Fareflare separates a user's monitoring intent from price collection and alert
 delivery. The API does not launch a browser. A scheduled worker collects due
 shared targets, validates quotes, records observations, evaluates each subscriber's
-rules, and delivers durable alerts. While Google refuses the worker, a connected Chrome
-opens the flights and the API validates what their pages show.
+rules, and delivers durable alerts.
 
 ```mermaid
 flowchart LR
@@ -15,8 +14,6 @@ flowchart LR
     Store --> Worker
     Worker --> Browser[Google Flights collector]
     Browser --> Evidence[Quote validation]
-    Chrome[Connected Chrome] --> API
-    API --> Evidence
     Evidence --> Events[Observation and event transaction]
     Events --> Rules[Per-monitor alert policies]
     Rules --> Outbox[Durable delivery outbox]
@@ -32,8 +29,6 @@ flowchart LR
 | `accounts.py`, `oauth.py`, `portal.py` | Account lifecycle, authorization, sessions, HTTP interface |
 | `preferences.py`, `api_reference.py` | Validated account settings, plain-text message rendering, shared script-free reference |
 | `public_browser.py`, `public_quotes.py` | Browser lifecycle, supported capabilities, quote extraction and validation |
-| `google_pages.py` | What a Google page turned out to be: a price, a refusal or something still missing, for both browsers |
-| `connected_chrome.py`, `chrome_extension/` | [Checks in an admin's own Chrome](CHROME_EXTENSION.md): which flight is due, and what its page makes of the check |
 | `store.py` | SQLite and DynamoDB transactions, indexes, leases, retention |
 | `outbox.py`, `webhooks.py`, `product_telegram.py` | Ordered durable delivery and channel adapters |
 | `web/src/app/core/` | Typed API client, session/preferences facades, regional formatters and shared contracts |

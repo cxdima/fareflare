@@ -13,8 +13,6 @@
   API/MCP contract.
 - [Telegram guide](TELEGRAM.md): connect once, manage flights and alert rules,
   review prices, and control messages in chat.
-- [Check prices in Chrome](CHROME_EXTENSION.md): the extension that opens the flights in an
-  admin's own Chrome while Google refuses the worker.
 - [Operations](OPERATIONS.md): account email (SES), Terraform, image releases, Telegram,
   monitoring, and recovery.
 

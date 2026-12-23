@@ -22,8 +22,7 @@ Price checks depend on Google serving a flight page to an anonymous automated
 browser, and it does not always: about one check in ten fails on an ordinary day,
 and there are spells in which most do. Such checks are retried and never stop a
 flight, but prices are older while a spell lasts. The
-[status page](https://fareflare.dev/status) shows the current share. During a long spell an
-admin can [connect their own Chrome](CHROME_EXTENSION.md) to open the flights instead.
+[status page](https://fareflare.dev/status) shows the current share.
 
 ## Public domain release
 

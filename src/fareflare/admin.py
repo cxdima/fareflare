@@ -1,8 +1,7 @@
 """The admin panel's view of the whole service, and the actions it may take.
 
 Read access covers every account and watched flight, collection health, the links
-Fareflare refused (by reason, never the link) and the email budgets. Actions are the ones
-support and abuse handling need, and connecting a Chrome that checks prices. Every action
+Fareflare refused (by reason, never the link) and the email budgets. Actions are the ones support and abuse handling need. Every action
 is written to an audit log that admins can read and nobody can edit from the
 panel. Nothing here grants or removes the admin role: only the command line
 (``fareflare.admin_cli``), run with the database's own credentials, can do that.
@@ -27,7 +26,6 @@ from fareflare.service import BLOCKED, COLLECTING, EXPIRED, IDLE, MonitoringServ
 from fareflare.store import Conflict, Document, Store
 from fareflare.switches import KEY as SWITCHES_KEY
 from fareflare.switches import NAMES as SWITCH_NAMES
-from fareflare.telegram_messages import failure_meaning
 
 ADMIN_SESSION_SECONDS = 12 * 3600
 SCAN_LIMIT = 10_000
@@ -428,39 +426,7 @@ class Admin:
         page = self.store.page(partition, limit=limit, cursor=cursor, reverse=True)
         return {"items": [document.data for document in page.items], "next_cursor": page.cursor}
 
-    def chromes(self) -> dict:
-        """The connected Chromes, newest first, and how each is doing."""
-        items = []
-        for admin, chrome in self.accounts.chromes():
-            data = chrome.data
-            code = data.get("last_error")
-            items.append(
-                {
-                    "id": chrome.key.removeprefix("chrome:"),
-                    "name": data["name"],
-                    "admin": _name(admin.data),
-                    "created_at": data["created_at"],
-                    "expires_at": data["expires_at"],
-                    "seen_at": data.get("seen_at"),
-                    "priced_at": data.get("priced_at"),
-                    "problem": failure_meaning(code) if code else None,
-                }
-            )
-        return {"items": items}
-
     # Acting. Every action is recorded with who did it, to whom, and why.
-
-    def connect_chrome(self, admin: dict, name: str) -> dict:
-        """A key for the extension in one Chrome. It is shown once and never recorded."""
-        connected = self.accounts.connect_chrome(admin["id"], name)
-        self._record(admin, "connect-chrome", None, {"name": name.strip()})
-        return connected
-
-    def disconnect_chrome(self, admin: dict, identifier: str) -> None:
-        chrome = self.accounts.disconnect_chrome(identifier)
-        if chrome is None:
-            raise NotFound("Connected Chrome not found")
-        self._record(admin, "disconnect-chrome", None, {"name": chrome.data["name"]})
 
     def _record(self, admin: dict, action: str, target: dict | None, detail: dict) -> None:
         now = self._now()

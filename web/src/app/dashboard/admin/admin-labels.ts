@@ -12,8 +12,6 @@ export const actionLabels: Record<string, string> = {
   'resume-flight': 'Resumed a flight',
   'stop-flight': 'Stopped a flight',
   switches: 'Changed a service switch',
-  'connect-chrome': 'Connected a Chrome',
-  'disconnect-chrome': 'Disconnected a Chrome',
 };
 
 const switchLabels: Record<string, [string, string]> = {
@@ -21,11 +19,10 @@ const switchLabels: Record<string, [string, string]> = {
   collection_paused: ['Price checks paused', 'Price checks resumed'],
 };
 
-/** The detail an entry carries: a route, a name, a switch, or the reason given. */
+/** The detail an entry carries: a route, a switch, or the reason given. */
 export function auditDetail(entry: AuditEntry): string {
   const parts: string[] = [];
-  for (const key of ['route', 'name'])
-    if (typeof entry.detail[key] === 'string') parts.push(entry.detail[key]);
+  if (typeof entry.detail['route'] === 'string') parts.push(entry.detail['route']);
   for (const [key, labels] of Object.entries(switchLabels))
     if (typeof entry.detail[key] === 'boolean') parts.push(labels[entry.detail[key] ? 0 : 1]);
   if (typeof entry.detail['reason'] === 'string') parts.push(`“${entry.detail['reason']}”`);

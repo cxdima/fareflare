@@ -151,6 +151,23 @@ def test_delayed_diagnostic_delivery_never_reports_an_obsolete_state(service, fl
     assert len(sink.notices) == 1 and pending(service) == []
 
 
+def test_trouble_nobody_heard_of_is_not_said_to_be_over(service, flight_url, clock):
+    service.set_preferences("alice", diagnostics=True)
+    monitor = service.create_monitor("alice", flight_url, "never-told")
+    fail(service, clock, times=FAILURE_NOTICE_THRESHOLD)
+    assert service.deliver_notices(Recorder(outcome=False)) == 0  # Telegram is away for a while.
+    clock[0] += 301
+    sink = Recorder()
+    for _ in range(2):  # Two prices in a row end the incident.
+        assert succeed(service, monitor, clock)["collected"] == 1
+        assert service.deliver_notices(sink) == 0
+        clock[0] += monitor["interval_seconds"]
+    # The next trouble is told as the first one, because to its watcher it is.
+    fail(service, clock, times=FAILURE_NOTICE_THRESHOLD)
+    assert service.deliver_notices(sink) == 1
+    assert [n["kind"] for n in sink.notices] == ["collection_failing"]
+
+
 def test_a_stop_that_overtakes_a_waiting_warning_is_still_followed_by_a_recovery(
     service, flight_url, clock
 ):

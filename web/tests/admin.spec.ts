@@ -205,44 +205,6 @@ test('flights, activity and the switches', async ({ page }) => {
   expect(await axe(page)).toEqual([]);
 });
 
-test('an admin connects a Chrome, sees how it is doing and disconnects it', async ({ page }) => {
-  await mock(page);
-  const calls = await mockAdmin(page);
-  await page.goto('/app#admin?tab=controls');
-  const panel = page.getByRole('region', { name: 'Check prices in Chrome' });
-  const list = panel.getByRole('list', { name: 'Connected Chromes' });
-  await expect(list).toContainText('Studio Mac');
-  await expect(list).toContainText('Last seen 2 minutes ago. Last price 25 minutes ago.');
-  await expect(list).toContainText('The last check failed because Google asked for a human check.');
-  await expect(panel).toContainText('src/fareflare/chrome_extension');
-
-  await panel.getByRole('button', { name: 'Create key' }).click();
-  expect(calls.some((call) => call.method === 'POST')).toBe(false); // It needs a name.
-  await panel.getByLabel('Name of this Chrome').fill('Laptop');
-  await panel.getByRole('button', { name: 'Create key' }).click();
-  await expect(panel.getByLabel('Key for the extension').getByRole('textbox')).toHaveValue(
-    'sample-key-for-this-chrome',
-  );
-  expect(calls.find((call) => call.method === 'POST')).toMatchObject({
-    path: '/v1/admin/chromes',
-    body: { name: 'Laptop' },
-    csrf: 'csrf-test',
-  });
-  expect(await axe(page)).toEqual([]);
-  await expect(list).toContainText('Waiting for its key to be pasted into the extension.');
-  await panel.getByRole('button', { name: 'I’ve pasted it' }).click();
-  await expect(panel.getByLabel('Name of this Chrome')).toHaveValue('');
-
-  await list.getByRole('button', { name: 'Disconnect Studio Mac' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Disconnect' }).click();
-  await expect(list).not.toContainText('Studio Mac');
-  expect(calls.find((call) => call.method === 'DELETE')?.path).toBe(
-    '/v1/admin/chromes/' + 'c'.repeat(64),
-  );
-  await expect(list).toContainText('Laptop');
-  expect(await axe(page)).toEqual([]);
-});
-
 test('a temporary password must be replaced before anything else opens', async ({ page }) => {
   await mock(page);
   const calls = await mockAdmin(page, { mustChange: true });

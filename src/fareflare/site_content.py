@@ -91,7 +91,7 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                     "Start with your flight link",
                     (
                         "Copy a supported Google Flights link and add it to your monitors. Watch chosen flights, or compare flights on a supported route search.",
-                        "Fareflare checks the public price for you. You do not need to share access to your Google account.",
+                        "Fareflare checks public prices with its own browser. You do not need to share access to your Google account.",
                     ),
                 ),
                 Section(
@@ -141,7 +141,7 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                     "Open source",
                     (
                         "The project is available under the MIT license. Inspect the code, report a problem, contribute a change, or run your own instance. Dependencies retain their own licenses.",
-                        "Fareflare reads prices in a browser rather than from a paid flight-data subscription. Self-hosting still requires computing resources.",
+                        "Fareflare collects prices using its own browser infrastructure rather than a paid flight-data subscription. Self-hosting still requires computing resources.",
                     ),
                     links=(
                         Link("Source and contributions", GITHUB_URL),
@@ -190,7 +190,7 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                     "Explore the observations behind the price",
                     (
                         "Open Price history on a monitor and choose All loaded, Past 7 days, or Past 30 days. The latest, lowest, highest, and change figures apply only to loaded observations within that range. Load earlier observations when available to extend the comparison. Lowest in view is not a claim about every price the monitor has ever recorded.",
-                        "The chart places prices at their observation times and stops its line where two checks in a row recorded no price. It does not estimate prices for missed checks. The table shows the recorded totals and, for route searches, the matching flight when recorded.",
+                        "The chart places prices at their observation times and stops its line across gaps longer than twice the requested check interval. It does not estimate prices for missed checks. The table shows the recorded totals and, for route searches, the matching flight when recorded.",
                         "Export CSV saves the rows currently in view, most recent first, with UTC timestamps and amounts in integer minor units. For USD, 19100 means $191.00; for JPY, 19100 means 19,100 yen. The currency and fare fields help you compare like for like.",
                     ),
                 ),
@@ -251,7 +251,7 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                     "Keep the link and the expectations together",
                     (
                         "Paste the whole Google Flights link into Fareflare. It reads the flights and settings in the link, and says plainly if one is not supported and what to change. Shortening the link can remove the very settings you meant to watch.",
-                        "No customer Google account access is required. Fareflare collects public prices. You should not paste Google cookies, passwords, authenticator codes, or any other account credentials into a monitor.",
+                        "No customer Google account access is required. Fareflare collects anonymous public prices. You should not paste Google cookies, passwords, authenticator codes, or any other account credentials into a monitor.",
                     ),
                     bullets=(
                         "Pick a supported cabin, number of passengers, currency and location.",
@@ -405,7 +405,7 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                     "Connections you choose",
                     (
                         "Connecting Telegram associates your private Telegram chat with your Fareflare account so you can manage flights and receive alerts. Button actions and pending confirmations expire after 15 minutes. Command replies may be retained for up to two days to retry failed delivery; storage cleanup can occur later. Registering a webhook stores its endpoint and delivery configuration, including a signing secret needed to sign events.",
-                        "Fareflare uses AWS for hosting and storage, and Amazon SES to send account email. Google Flights is contacted to collect public prices, by Fareflare’s own browser or by a Chrome its operator connects; neither Google nor that Chrome is told who watches a flight. Telegram is contacted if you connect the bot. A configured webhook receives the events you route to it. Fareflare does not require your Google account credentials.",
+                        "Fareflare uses AWS for hosting and storage, and Amazon SES to send account email. Google Flights is contacted to collect public prices; Telegram is contacted if you connect the bot. A configured webhook receives the events you route to it. Fareflare does not require your Google account credentials.",
                     ),
                 ),
                 Section(

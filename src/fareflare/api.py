@@ -2,7 +2,7 @@
 
 import hmac
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -27,9 +27,6 @@ from fareflare.telegram_messages import (
     preview_message,
 )
 from fareflare.telegram_templates import template_catalog
-
-# The most a request may carry, unless its route needs more.
-MAX_REQUEST_BYTES = 16_384
 
 
 class PolicyInput(BaseModel):
@@ -182,15 +179,8 @@ class MonitorList(BaseModel):
     active_count: int
 
 
-class RecordedView(ObservationView):
-    lasts_seconds: int = Field(
-        description="Seconds until the browser that recorded this price was due to replace it. "
-        "After twice as long without a newer price, checks were missed."
-    )
-
-
 class ObservationList(BaseModel):
-    items: list[RecordedView]
+    items: list[ObservationView]
     next_cursor: str | None = None
 
 
@@ -236,13 +226,8 @@ def create_app(
     live_collection: bool = False,
     public_url: str | None = None,
     principal_resolver: Callable[[Request], str | None] | None = None,
-    larger_requests: Mapping[str, int] | None = None,
 ) -> FastAPI:
-    """api_keys maps tenant names to separate high-entropy service credentials.
-
-    larger_requests maps the start of a path to the bytes a request there may carry,
-    instead of MAX_REQUEST_BYTES.
-    """
+    """api_keys maps tenant names to separate high-entropy service credentials."""
     api_keys = api_keys or {}
     if (
         (not api_keys and credentials is None and principal_resolver is None)
@@ -287,13 +272,10 @@ def create_app(
 
     @app.middleware("http")
     async def bounded_request(request: Request, call_next):
-        path = request.url.path
-        larger = (most for start, most in (larger_requests or {}).items() if path.startswith(start))
-        most = next(larger, MAX_REQUEST_BYTES)
         chunks, size = [], 0
         async for chunk in request.stream():
             size += len(chunk)
-            if size > most:
+            if size > 16_384:
                 return JSONResponse({"detail": "Request is too large"}, status_code=413)
             chunks.append(chunk)
         request._body = b"".join(chunks)
@@ -325,7 +307,7 @@ def create_app(
             "ok": True,
             "service": "fareflare",
             "live_collection": live_collection,
-            "last_worker_at": health.data.get("last_worker_at") if health else None,
+            "last_worker_at": health.data["last_worker_at"] if health else None,
         }
 
     @app.get("/v1/status")

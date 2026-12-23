@@ -1,13 +1,13 @@
 """System health for the public status page.
 
-The worker folds each run into hourly counters on the ``health:worker`` record, a
-connected Chrome adds each of its checks to them, and the status report is read from that
-one record. Counters only: no account, itinerary or provider text reaches this module.
+The worker folds each run into hourly counters on the ``health:worker`` record,
+and the status report is read from that one record. Counters only: no account,
+itinerary or provider text reaches this module.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from contextlib import suppress
 
 from fareflare.store import Conflict, Document, Store
 
@@ -27,41 +27,24 @@ _COUNTERS = ("collected", "failed", "alerts_sent")
 _SEVERITY = ("operational", "unknown", "degraded", "major")
 
 
-def _add(store: Store, now: int, counts: dict, facts: Callable[[dict], dict]) -> None:
-    """Add to this hour's counters, and set the record's other ``facts`` from what they were.
-
-    A run and a Chrome's check can end together, so whoever comes second adds again. It may
-    belong to the hour before: later hours stay as they are.
-    """
-    hour = now - now % HOUR
-    for _ in range(5):
-        record = store.get(KEY) or Document(KEY, "health", {})
-        hours = {
-            start: counted
-            for start, counted in (record.data.get("hours") or {}).items()
-            if hour - RETAINED_HOURS * HOUR < int(start)
-        }
-        hours[str(hour)] = bucket = dict(hours.get(str(hour)) or {})
-        for name, count in counts.items():
-            bucket[name] = bucket.get(name, 0) + count
-        try:
-            store.commit([record.update({**facts(record.data), "hours": hours})])
-            return
-        except Conflict:
-            continue
-
-
 def record_run(store: Store, now: int, result: dict) -> None:
     """Fold one worker run into the rolling hourly record. Never fails a run."""
-    counts = {"runs": 1, **{name: int(result.get(name) or 0) for name in _COUNTERS}}
+    record = store.get(KEY) or Document(KEY, "health", {})
+    hour = now - now % HOUR
+    hours = {
+        start: counts
+        for start, counts in (record.data.get("hours") or {}).items()
+        if hour - RETAINED_HOURS * HOUR < int(start) <= hour
+    }
+    bucket = dict(hours.get(str(hour)) or {})
+    bucket["runs"] = bucket.get("runs", 0) + 1
+    for name in _COUNTERS:
+        bucket[name] = bucket.get(name, 0) + int(result.get(name) or 0)
     if result.get("outage_probe") and result.get("failed"):
-        counts["failed_probe"] = 1
-    _add(store, now, counts, lambda _: {**result, "last_worker_at": now})
-
-
-def record_check(store: Store, now: int, *, priced: bool) -> None:
-    """Count a connected Chrome's check beside the worker's. Never fails the check."""
-    _add(store, now, {"collected" if priced else "failed": 1}, dict)
+        bucket["failed_probe"] = True
+    hours[str(hour)] = bucket
+    with suppress(Conflict):
+        store.commit([record.update({**result, "last_worker_at": now, "hours": hours})])
 
 
 def _state(collected: int, failed: int, *, failed_probe: bool = False) -> str:

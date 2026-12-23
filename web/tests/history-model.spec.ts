@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
-import type { RecordedPrice } from '../src/app/core/types';
+import type { Observation } from '../src/app/core/types';
 import { historyCsv, priceHistory } from '../src/app/dashboard/price-history';
-import { priceStrip } from '../src/app/dashboard/price-strip';
 import { monitor, observation } from './fixtures';
 
 const day = 86400;
@@ -10,8 +9,8 @@ const instant = 1800000000;
 function recorded(
   observedAt: number,
   amount: number,
-  fields: Partial<RecordedPrice> = {},
-): RecordedPrice {
+  fields: Partial<Observation> = {},
+): Observation {
   return {
     ...observation,
     price_basis: 'total',
@@ -22,15 +21,15 @@ function recorded(
 }
 
 test('empty history and an empty selected range have no invented statistics', () => {
-  expect(priceHistory([], 'all', instant)).toBeNull();
-  expect(priceHistory([recorded(instant - 8 * day, 20000)], '7', instant)).toBeNull();
+  expect(priceHistory([], 'all', instant, 900)).toBeNull();
+  expect(priceHistory([recorded(instant - 8 * day, 20000)], '7', instant, 900)).toBeNull();
 });
 
 for (const days of [7, 30] as const) {
   test(`the ${days}-day range includes the boundary and excludes older observations`, () => {
     const cutoff = instant - days * day;
     const items = [recorded(cutoff - 1, 5000), recorded(cutoff, 30000), recorded(instant, 25000)];
-    const result = priceHistory(items, days === 7 ? '7' : '30', instant)!;
+    const result = priceHistory(items, days === 7 ? '7' : '30', instant, 900)!;
     expect(result.items.map((item) => item.observed_at)).toEqual([cutoff, instant]);
     expect(result.low).toBe(25000);
     expect(result.high).toBe(30000);
@@ -43,7 +42,7 @@ test('comparisons use chronological observations without mutating the source ord
   const first = recorded(instant - 1800, 30000);
   const middle = recorded(instant - 900, 20000);
   const input = Object.freeze([latest, first, middle]);
-  const result = priceHistory(input, 'all', instant)!;
+  const result = priceHistory(input, 'all', instant, 900)!;
   expect(input).toEqual([latest, first, middle]);
   expect(result.items).toEqual([first, middle, latest]);
   expect(result.first).toBe(first);
@@ -56,7 +55,7 @@ test('comparisons use chronological observations without mutating the source ord
 
 test('one recorded price is a finite isolated point with no price movement', () => {
   const item = recorded(instant, 9000);
-  const result = priceHistory([item], 'all', instant)!;
+  const result = priceHistory([item], 'all', instant, 900)!;
   expect(result.low).toBe(9000);
   expect(result.high).toBe(9000);
   expect(result.change).toBe(0);
@@ -69,7 +68,7 @@ test('one recorded price is a finite isolated point with no price movement', () 
 
 test('a flat series keeps a horizontal finite line', () => {
   const items = [0, 900, 1800].map((offset) => recorded(instant - 1800 + offset, 20000));
-  const result = priceHistory(items, 'all', instant)!;
+  const result = priceHistory(items, 'all', instant, 900)!;
   const points = result.paths[0].split(' ').map((point) => point.split(',').map(Number));
   expect(points.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y))).toBe(true);
   expect(new Set(points.map((point) => point[1])).size).toBe(1);
@@ -78,11 +77,11 @@ test('a flat series keeps a horizontal finite line', () => {
   expect(result.hasGaps).toBe(false);
 });
 
-test('gaps split only when two checks in a row recorded no price', () => {
+test('gaps split only when elapsed time exceeds twice the requested check interval', () => {
   const items = [0, 1800, 3601].map((offset, index) =>
     recorded(instant + offset, 20000 + index * 100),
   );
-  const result = priceHistory(items, 'all', instant)!;
+  const result = priceHistory(items, 'all', instant, 900)!;
   expect(result.paths.map((path) => path.split(' ').length)).toEqual([2, 1]);
   expect(result.endpoints.map((point) => point.observation.observed_at)).toEqual(
     items.map((item) => item.observed_at),
@@ -90,19 +89,9 @@ test('gaps split only when two checks in a row recorded no price', () => {
   expect(result.hasGaps).toBe(true);
 });
 
-test('a price that lasts longer leaves no gap until its own next checks are missed', () => {
-  const chrome = { lasts_seconds: 1800 };
-  const every = [0, 1860, 3720, 5580].map((offset) => recorded(instant + offset, 20000, chrome));
-  expect(priceHistory(every, 'all', instant)!.paths).toHaveLength(1);
-  expect(priceStrip(every)).toMatchObject({ gaps: 0, checks: 4 });
-  const missed = [...every, recorded(instant + 5580 + 3601, 20000)];
-  expect(priceHistory(missed, 'all', instant)!.paths).toHaveLength(2);
-  expect(priceStrip(missed)!.gaps).toBe(1);
-});
-
 test('chart spacing follows elapsed time instead of observation index', () => {
   const items = [0, 300, 1800].map((offset) => recorded(instant + offset, 20000));
-  const result = priceHistory(items, 'all', instant)!;
+  const result = priceHistory(items, 'all', instant, 900)!;
   const positions = result.paths[0].split(' ').map((point) => Number(point.split(',')[0]));
   expect((positions[1] - positions[0]) / (positions[2] - positions[0])).toBeCloseTo(1 / 6);
 });

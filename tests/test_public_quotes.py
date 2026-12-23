@@ -1,5 +1,4 @@
 import json
-import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -163,33 +162,6 @@ def test_the_cheapest_seller_can_be_one_that_charges_in_another_currency():
     offers = [*page.offers, offer("China Southern airline", price)]
     page = replace(page, summary_prices=["350 US dollars"], offers=offers)
     assert verified_reading(import_link(page.url), page, 1).amount_minor == 35000
-
-
-@pytest.mark.parametrize(
-    "fare,shown",
-    [
-        *((name, name) for name in ("Main Cabin (Flexible)", "Comfort+", "Économie & Bagage")),
-        # Alerts show the name: nothing in it may turn into a link, or be half a character.
-        ("Economy. Rebook at example.com", None),
-        ("Economy @someone", None),
-        ("Economy /stop", None),
-        ("Call +1 888 555 0100 to rebook", None),
-        ("Eco\ud800", None),
-    ],
-)
-def test_a_fare_is_named_in_plain_words_or_not_at_all(evidence, fare, shown):
-    label = f"Continue to book with United, {fare} for 309 US dollars"
-    page = replace(evidence, matching_options=[label])
-    reading = verified_reading(import_link(page.url), page, 1)
-    assert (reading.amount_minor, reading.fare_name) == (30900, shown)
-
-
-def test_an_endless_offer_is_refused_at_once(evidence):
-    page = replace(evidence, matching_options=["Continue to book with " + ", " * 30_000])
-    started = time.perf_counter()
-    with pytest.raises(QuoteUnavailable, match="unrecognized_fare"):
-        verified_reading(import_link(page.url), page, 1)
-    assert time.perf_counter() - started < 1
 
 
 def test_a_marked_offer_needs_no_fare_name(evidence):

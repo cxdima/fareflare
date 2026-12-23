@@ -32,14 +32,12 @@ from fareflare.accounts import (
 from fareflare.admin import ACTIONS, Admin, AdminDenied
 from fareflare.api import create_app
 from fareflare.api_reference import render_api_reference
-from fareflare.connected_chrome import PAGE_BYTES, ConnectedChrome
 from fareflare.credentials import RateLimiter
 from fareflare.edge import client_address
 from fareflare.hosted_mcp import make_hosted_mcp
 from fareflare.oauth import OAuthProvider
 from fareflare.passkeys import PasskeyRejected
 from fareflare.product_config import ProductConfig
-from fareflare.public_quotes import PageEvidence
 from fareflare.service import MonitoringService
 from fareflare.site_content import (
     PRIVATE_PATHS,
@@ -53,7 +51,6 @@ from fareflare.site_content import (
     security_txt,
     sitemap,
 )
-from fareflare.store import Document
 
 if TYPE_CHECKING:
     from fareflare.telegram_accounts import TelegramConnections
@@ -165,17 +162,6 @@ class AdminSwitchesInput(BaseModel):
     collection_paused: bool | None = None
 
 
-class ChromeAskInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    now: bool = False
-
-
-class ChromePageInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    page: PageEvidence | None
-    last: bool
-
-
 # While a temporary password is in use, a session may only replace it.
 _PASSWORD_CHANGE_ONLY = {
     ("GET", "/v1/account"),
@@ -247,7 +233,6 @@ def create_portal(
         limiter=limiter,
         live_collection=True,
         public_url=config.public_url,
-        larger_requests={"/v1/chrome/checks/": PAGE_BYTES},
     )
     app.title = config.product_name + " API"
     # Use the same script-free API reference with the portal navigation and stylesheet.
@@ -679,44 +664,6 @@ def create_portal(
     @app.put("/v1/admin/switches", include_in_schema=False)
     def admin_switches(body: AdminSwitchesInput, admin: Annotated[dict, Depends(administrator)]):
         return panel.set_switches(admin, body.model_dump(exclude_none=True))
-
-    @app.get("/v1/admin/chromes", include_in_schema=False)
-    def admin_chromes(admin: Annotated[dict, Depends(administrator)]):
-        return panel.chromes()
-
-    @app.post("/v1/admin/chromes", status_code=201, include_in_schema=False)
-    def admin_connect_chrome(body: KeyInput, admin: Annotated[dict, Depends(administrator)]):
-        return panel.connect_chrome(admin, body.name)
-
-    @app.delete("/v1/admin/chromes/{identifier}", include_in_schema=False)
-    def admin_disconnect_chrome(identifier: str, admin: Annotated[dict, Depends(administrator)]):
-        panel.disconnect_chrome(admin, identifier)
-        return {"disconnected": True}
-
-    checks = ConnectedChrome(service)
-
-    def connected_chrome(request: Request) -> Document:
-        """The Chrome that is asking. No API key, and no session, will do."""
-        scheme, _, token = request.headers.get("authorization", "").partition(" ")
-        chrome = accounts.chrome(token) if scheme.lower() == "bearer" else None
-        if chrome is None:
-            raise HTTPException(
-                401, "Connect this Chrome again", headers={"WWW-Authenticate": "Bearer"}
-            )
-        limiter.consume(chrome.key)
-        return chrome
-
-    @app.post("/v1/chrome/checks", include_in_schema=False)
-    def chrome_check(body: ChromeAskInput, chrome: Annotated[Document, Depends(connected_chrome)]):
-        return checks.claim(chrome, at_once=body.now)
-
-    @app.post("/v1/chrome/checks/{check}", include_in_schema=False)
-    def chrome_page(
-        check: str,
-        body: ChromePageInput,
-        chrome: Annotated[Document, Depends(connected_chrome)],
-    ):
-        return checks.report(chrome, check, body.page, last=body.last)
 
     app.mount("/oauth", oauth.build_app())
     app.router.routes.extend(oauth.discovery_routes())

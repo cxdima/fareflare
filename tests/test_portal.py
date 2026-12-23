@@ -84,7 +84,7 @@ def test_account_deletion_revokes_keys_and_stops_work(portal, flight_url):
     result = client.request("DELETE", "/v1/account", headers=csrf, json={"password": PASSWORD})
     assert result.status_code == 200, result.text
     assert client.get("/v1/monitors", headers={"Authorization": "Bearer " + key}).status_code == 401
-    assert service.active_subscribers(monitor["target_id"]) == []
+    assert service._active_subscribers(monitor["target_id"]) == []
 
 
 def test_security_headers_host_and_cross_origin_signup(portal):
