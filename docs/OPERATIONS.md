@@ -491,7 +491,7 @@ Public browser timeout phase=evidence waiting=price_disagreement
 
 | `waiting` | The page |
 | --- | --- |
-| `price_disagreement` | shows two prices that should be equal: the total and its offer or, on a route search, the result and its booking page |
+| `price_disagreement` | shows two prices that should be equal: the total and its offer; on a route search, also a result's shown price and the one in its label, or the result and its booking page |
 | `ambiguous_fare` | has no labelled total or no offer with a price, does not single out the offer that matches, or counts a Basic fare that the link leaves out |
 | `incomplete_trip_context` | does not state the link's trip, travelers, taxes or currency, or shows the other choice about Basic fares; on a route search, also results that are not all listed, not sorted by price or not limited to nonstop |
 | `flight_identity_mismatch`, `unrecognized_price` | lists a result that does not read as this route, day and currency (route searches) |
