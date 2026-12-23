@@ -79,8 +79,12 @@ def country(limits: Limits) -> str:
     return COUNTRIES[limits.country]
 
 
+# What Google's pages say about a search that leaves Basic fares out, or counts them.
+WITHOUT_BASIC, WITH_BASIC = "(exclude Basic)", "(include Basic)"
+
+
 def cabin(limits: Limits) -> str:
-    return CABINS[limits.cabin] + (" (exclude Basic)" if limits.exclude_basic else "")
+    return CABINS[limits.cabin] + (f" {WITHOUT_BASIC}" if limits.exclude_basic else "")
 
 
 def stops(limits: Limits) -> str:

@@ -1,0 +1,45 @@
+{
+  "captured_on": "2026-12-22",
+  "description": "The search leaves Basic out and United lists no Basic fare on the flight, so Google marks no offer as the cheapest match. Everyday signed-in Chrome; visible text and accessible labels only, with no account details, cookies or booking links.",
+  "page": {
+    "url": "https://www.google.com/travel/flights/booking?curr=USD&gl=US&hl=en-US&tfs=EAIaQBIKMjAyNy0wMy0xNCIgCgNERU4SCjIwMjctMDMtMTQaA0RGVyoCVUEyBDE1NjVqBwgBEgNERU5yBwgBEgNERldAAUgBmAECyAEB",
+    "body": "Skip to main content\nAccessibility feedback\nChange appearance\nLoading results\nItinerary summary\nShare\nDenver\nDallas\nOne wayEconomy (exclude Basic)\n1 passenger\n$375\nLowest total price\nSelected flights\nTrack prices\nDeparting flight\nSun, Mar 14\n131 kg CO2e\n+8% emissions\n5:42\u202fPMDenver International Airport\u00a0(DEN)\nTravel time: 2 hr 4 min\n8:46\u202fPMDallas Fort Worth International Airport\u00a0(DFW)\nUnitedEconomy\nAirbus A319UA\u00a01565\nOften delayed by 30+ min\nAverage legroom (30 in)\nWi-Fi for a fee\nIn-seat power & USB outlets\nStream media to your device\nEmissions estimate: 131 kg CO2e\nContrail warming potential: Medium\nChange flight\nBooking options\nBook with UnitedAirline\nHide options\nEconomy\n$375\nFree seat selection\nPriority boarding for a fee\nFree change, possible fare difference\nNo refunds\nExtra legroom available for a fee\n1 free carry-on\nFirst checked bag costs 50 US dollars\n1st checked bag: $50\nContinue\nEconomy Fully Refundable\n$440\nFree seat selection\nPriority boarding for a fee\nFree change, possible fare difference\nFull refunds\nExtra legroom available for a fee\n1 free carry-on\nFirst checked bag costs 50 US dollars\n1st checked bag: $50\nContinue\nEconomy Plus\n$476\nFree seat selection\nPriority boarding for a fee\nFree change, possible fare difference\nNo refunds\nExtra legroom\n1 free carry-on\nFirst checked bag costs 50 US dollars\n1st checked bag: $50\nContinue\nBase First\n$640\nSeat selection for a fee\nPriority boarding\nTicket changes for a fee\nNo refunds\n1 free carry-on\n1st checked bag free\nContinue\nFirst\n$699\nFree seat selection\nPriority boarding\nFree change, possible fare difference\nNo refunds\nMileage counted\n1 free carry-on\n2 free checked bags\nContinue\nFirst Fully Refundable\n$900\nFree seat selection\nPriority boarding\nFree change, possible fare difference\nFull refunds\nMileage counted\n1 free carry-on\n2 free checked bags\nContinue\nFare and baggage fees apply to your entire trip. United bag policy For non-refundable fare options, taxes may be refundable.\nPrices include required taxes + fees for 1 adult. Optional charges and bag fees may apply.\nPrice insights\n$375 is high for Economy (excluding Basic)\nThe least expensive flights for similar trips to Dallas usually cost between $170\u2013315. \n$375 is high\n$170\n$315\nPrice history for these flights\n58 day...\n51 days ago\n44 days ago\n37 days ago\n30 days ago\n23 days ago\n16 days ago\n9 days ago\n2 days ...\n$450\n$400\n$350\n$300\n$250\nLanguage\u200bEnglish (United States)\nLocation\u200bUnited States\nCurrencyUSD\nAbout\nPrivacy\nTerms\nJoin user studies\nFeedback\nHelp Center\n\nDisplayed currencies may differ from the currencies used to purchase flights. Learn more",
+    "summary_prices": [
+      "375 US dollars"
+    ],
+    "matching_options": [],
+    "selected_text": "Selected flights\nTrack prices\nDeparting flight\nSun, Mar 14\n131 kg CO2e\n+8% emissions\n5:42\u202fPMDenver International Airport\u00a0(DEN)\nTravel time: 2 hr 4 min\n8:46\u202fPMDallas Fort Worth International Airport\u00a0(DFW)\nUnitedEconomy\nAirbus A319UA\u00a01565\nOften delayed by 30+ min\nAverage legroom (30 in)\nWi-Fi for a fee\nIn-seat power & USB outlets\nStream media to your device\nEmissions estimate: 131 kg CO2e\nContrail warming potential: Medium\nChange flight",
+    "flight_numbers": [
+      "UA 1565"
+    ],
+    "departure_dates": [
+      "2027-03-14"
+    ],
+    "offers": [
+      {
+        "label": "Continue to book with United, Economy for 375 US dollars",
+        "button": "Continue"
+      },
+      {
+        "label": "Continue to book with United, Economy Fully Refundable for 440 US dollars",
+        "button": "Continue"
+      },
+      {
+        "label": "Continue to book with United, Economy Plus for 476 US dollars",
+        "button": "Continue"
+      },
+      {
+        "label": "Continue to book with United, Base First for 640 US dollars",
+        "button": "Continue"
+      },
+      {
+        "label": "Continue to book with United, First for 699 US dollars",
+        "button": "Continue"
+      },
+      {
+        "label": "Continue to book with United, First Fully Refundable for 900 US dollars",
+        "button": "Continue"
+      }
+    ]
+  }
+}

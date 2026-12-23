@@ -18,6 +18,7 @@ from fareflare.links import (
     AIRPORT,
     AIRPORT_KIND,
     constraint_hash,
+    excludes_basic,
     parse_day,
     parse_token,
     price_facts,
@@ -73,7 +74,7 @@ def import_search_target(message: Any, query: dict[str, str]) -> dict:
             "search_places",
         ),
         # The route-search reader verifies the fares that leave Basic out.
-        (limits.exclude_basic and message.exclude_basic != 1, "search_basic"),
+        (limits.exclude_basic and not excludes_basic(message), "search_basic"),
     ):
         if unsupported:
             raise LinkRefused(check)

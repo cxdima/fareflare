@@ -476,10 +476,40 @@ Public browser timeout phase=summary page=selected_flights,booking_options chars
 ```
 
 `selected_flights` without `lowest_total` means the trip rendered without a
-usable summary. `none` with a small length can mean an empty shell.
-`lowest_total` without `cheapest_match` means that the booking page did not
-show which offer matched the search. The worker keeps the previous observation.
-The flight is due again in 15 minutes, subject to the shared pause below.
+usable summary. `none` with a small length can mean an empty shell. `left_out`
+without `cheapest_match` means the search leaves a fare out, such as Basic, and
+Google never marked which offer matches instead. The worker keeps the previous
+observation. The flight is due again in 15 minutes, subject to the shared pause
+below.
+
+When the page shows a total and booking options but they do not settle the price
+in time, the log names what was still missing:
+
+```text
+Public browser timeout phase=evidence waiting=price_disagreement
+```
+
+| `waiting` | The page |
+| --- | --- |
+| `price_disagreement` | shows a total that is not the price of the offer it should belong to |
+| `ambiguous_fare` | has no labelled total or no offer with a price, does not single out the offer that matches, or counts a Basic fare that the link leaves out |
+| `incomplete_trip_context` | does not state the link's trip, travelers, taxes or currency, or shows the other choice about Basic fares |
+| `flight_identity_mismatch`, `unrecognized_price` | lists a result that does not read as this route, day and currency (route searches) |
+| `flight_numbers` | never opened the flight's details |
+| `page` | never showed what this phase waits for |
+
+Google marks the cheapest match only beside offers the search leaves out. It marks
+none when the link includes Basic, or when no Basic fare is on sale for the flight.
+Every offer matches then, and the lowest total has to equal the cheapest offer listed.
+Fareflare used to wait for the mark on every page. From December 8 to 22, 2026 nearly
+300 checks loaded a complete page and timed out, almost all of them for one flight. It
+had no Basic fare on sale when its page was opened on December 22.
+
+A route search writes the same as `Public search timeout`. Its results page still has
+to say "Economy (exclude Basic)". For some routes, such as Guangzhou to Tokyo, Google
+writes only "Economy". Such a search never gets a price and logs
+`phase=search_results waiting=incomplete_trip_context`. A chosen flight on the same
+route is priced.
 
 Google can render its generic Flights home page at the full booking or search
 address. This used to look like a summary timeout with `page=price_insights`.

@@ -180,6 +180,27 @@ def test_browser_diagnostics_retain_phase_but_never_exception_details(browser, c
     )
 
 
+@pytest.mark.parametrize(
+    "fixture,amount",
+    [
+        ("booking_basic_left_out", 24200),
+        # Google marks no offer on these.
+        ("booking_without_basic", 37500),
+        ("booking_including_basic", 19000),
+        ("booking_many_sellers", 35600),
+    ],
+)
+def test_captured_booking_pages_are_priced(browser, fixture, amount):
+    driver, _, _ = browser
+    page = json.loads((Path(__file__).parent / f"fixtures/{fixture}.json").read_text())["page"]
+    driver.current_url = page["url"]
+    driver.find_element.return_value.text = page["body"]
+    driver.execute_script.return_value = page
+    reading = PublicGoogleFlightsProvider(clock=lambda: 42).collect(import_link(page["url"]))
+    assert reading.amount_minor == amount
+    driver.quit.assert_called_once()
+
+
 def test_unrelated_loading_text_does_not_block_verified_booking_price(browser):
     driver, _, target = browser
     driver.find_element.return_value.text += "\nPrice insights\nGetting prices"
@@ -204,10 +225,26 @@ def test_timeout_diagnostic_identifies_phase_without_page_data(browser, caplog):
             "selected_flights,booking_options",
             300,
         ),
-        # One of the two phrases the collector waits for, without the other.
+        # The search leaves an option out, but Google has not marked the one that matches.
+        (
+            "Lowest total price\n$309\nBooking options\n$292\nContinue anyway\n$309\nContinue",
+            "booking_options,lowest_total,left_out",
+            0,
+        ),
+        # The collector waits for a total and an option to check it against. Each alone:
+        (
+            "Continue\nSelected flights\nLowest total price\n$309\nBooking options",
+            "selected_flights,booking_options,lowest_total",
+            0,
+        ),
         (
             "Selected flights\nBooking options\nLowest total price\n$309",
             "selected_flights,booking_options,lowest_total",
+            0,
+        ),
+        (
+            "Selected flights\nBooking options\n$309\nContinue",
+            "selected_flights,booking_options",
             0,
         ),
         ("We could not load prices. Try again later", "try_again", 0),
@@ -237,7 +274,7 @@ def test_a_timeout_after_the_summary_keeps_its_own_phase(browser, polling_wait, 
     }
     with pytest.raises(QuoteUnavailable, match="timeout"):
         PublicGoogleFlightsProvider().collect(target)
-    assert "Public browser timeout phase=evidence" in caplog.text
+    assert "Public browser timeout phase=evidence waiting=flight_numbers" in caplog.text
     assert "page=" not in caplog.text
 
 
@@ -663,6 +700,12 @@ def test_batches_on_one_provider_have_independent_lifetimes(browser):
     driver.quit.assert_called_once()
 
 
+BASIC_LEFT_OUT = {
+    "label": "Continue to book with United, Basic Economy for 292 US dollars",
+    "button": "Continue anyway",
+}
+
+
 @pytest.fixture
 def polling_wait(monkeypatch):
     """Exercise changing DOM snapshots without sleeping or contacting Google."""
@@ -689,6 +732,8 @@ def polling_wait(monkeypatch):
     [
         {"summary_prices": []},
         {"matching_options": []},
+        {"matching_options": [], "offers": [BASIC_LEFT_OUT]},
+        {"matching_options": [], "summary_prices": ["Loading"]},
         {"summary_prices": ["310 US dollars"]},
         {"body": "Getting prices"},
     ],
@@ -709,19 +754,23 @@ def test_booking_updates_are_rechecked_until_the_whole_quote_is_verified(
 
 
 @pytest.mark.parametrize(
-    "pending",
+    "pending,waiting",
     [
-        {"summary_prices": []},
-        {"matching_options": []},
-        {"summary_prices": ["310 US dollars"]},
+        ({"summary_prices": []}, "ambiguous_fare"),
+        ({"matching_options": []}, "ambiguous_fare"),
+        ({"matching_options": [], "offers": [BASIC_LEFT_OUT]}, "ambiguous_fare"),
+        ({"summary_prices": ["310 US dollars"]}, "price_disagreement"),
     ],
 )
-def test_a_booking_that_never_agrees_yields_no_price(browser, polling_wait, pending):
+def test_a_booking_that_never_agrees_yields_no_price_and_logs_why(
+    browser, polling_wait, caplog, pending, waiting
+):
     driver, _, target = browser
     driver.execute_script.return_value = {**driver.execute_script.return_value, **pending}
     with pytest.raises(QuoteUnavailable, match="timeout"):
         PublicGoogleFlightsProvider().collect(target)
     assert driver.execute_script.call_count == 3
+    assert f"Public browser timeout phase=evidence waiting={waiting}\n" in caplog.text
     driver.quit.assert_called_once()
 
 

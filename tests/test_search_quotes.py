@@ -112,13 +112,21 @@ def test_cheapest_scoped_result_is_verified_against_eligible_booking(evidence):
     reading = verified_search_reading(target, search, selected, booking, 123)
     assert reading.amount_minor == 19100 and reading.fare_name == "Economy Bundle"
     assert reading.target_id == target["id"] and reading.source == "google-flights-public-search"
-    assert reading.evidence.adapter_version == "public-search-v1"
+    assert reading.evidence.adapter_version == "public-search-v2"
     assert reading.observed_offer.target_id == selected["id"]
     assert reading.observed_offer.segments[0].legs[0].airline == "F9"
     assert reading.observed_offer.url == selected["url"]
     # These are real lower distractors in the captured pages, not valid minima.
     assert "$159" in booking.body and "Basic Fare" in booking.body
     assert "$134" in search.body and "Mar 15" in search.body
+
+
+def test_a_result_that_sells_no_basic_fare_is_verified_by_its_cheapest_offer(evidence):
+    target, search, selected, booking = evidence
+    offers = [{"label": label, "button": "Continue"} for label in booking.matching_options]
+    unmarked = replace(booking, matching_options=[], offers=offers)
+    reading = verified_search_reading(target, search, selected, unmarked, 123)
+    assert reading.amount_minor == 19100 and reading.fare_name == "Economy Bundle"
 
 
 @pytest.mark.parametrize(

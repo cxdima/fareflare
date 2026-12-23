@@ -46,6 +46,13 @@ Notable changes to Fareflare. The format follows
 
 ### Fixed
 
+- **Flights are priced when no Basic fare is left out.** Google marks the cheapest
+  match only beside fares a search leaves out. Fareflare always waited for that mark, so
+  a flight stopped getting prices whenever its airline had no Basic fare on sale, and
+  links that include Basic never got one. When nothing is left out, the lowest total now
+  has to equal the cheapest offer listed. Offers may come from sellers that name no
+  fare. A page that counts a Basic fare the link leaves out is still not used. A check
+  that runs out of time while verifying a price logs what was missing.
 - **The visit Google adds to an address is not part of the flight.** Google now adds
   `sei` and `sgst` to some addresses. Fareflare counted them as part of the flight, so
   the same flight could be checked twice, with separate price histories, and kept them

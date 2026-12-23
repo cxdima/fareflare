@@ -14,10 +14,33 @@ from fareflare.public_quotes import (
 )
 
 
+def booking(fixture):
+    path = Path(__file__).parent / f"fixtures/{fixture}.json"
+    return PageEvidence(**json.loads(path.read_text())["page"])
+
+
 @pytest.fixture
 def evidence():
-    path = Path(__file__).parent / "fixtures/public_booking_usd.json"
-    return PageEvidence(**json.loads(path.read_text())["page"])
+    return booking("public_booking_usd")
+
+
+def test_a_basic_fare_the_search_leaves_out_is_never_the_price():
+    page = booking("booking_basic_left_out")
+    assert page.offers[0] == offer(
+        "United, Basic Economy", " for 192 US dollars", button="Continue anyway"
+    )
+    reading = verified_reading(import_link(page.url), page, 1)
+    assert (reading.amount_minor, reading.fare_name) == (24200, "Economy")
+
+
+@pytest.mark.parametrize("header", ["Economy", "Economy (exclude Basic)"])
+def test_a_page_that_counts_basic_for_a_link_without_it_yields_no_price(header):
+    """The same flight's page as if Google had ignored the link's choice."""
+    page = booking("booking_including_basic")
+    body = page.body.replace("Economy (include Basic)", header)
+    page = replace(page, url=booking("booking_basic_left_out").url, body=body)
+    with pytest.raises(QuoteUnavailable, match="ambiguous_fare"):
+        verified_reading(import_link(page.url), page, 1)
 
 
 def test_real_page_uses_matching_economy_not_cheaper_basic(evidence):
@@ -56,6 +79,95 @@ def test_real_page_uses_matching_economy_not_cheaper_basic(evidence):
 def test_incomplete_or_mismatched_evidence_never_yields_a_price(evidence, field, value, code):
     with pytest.raises(QuoteUnavailable, match=code):
         verified_reading(import_link(evidence.url), replace(evidence, **{field: value}), 1793653200)
+
+
+@pytest.mark.parametrize(
+    "fixture,amount,fare",
+    [
+        # The search leaves Basic out, but the airline sells no Basic on this flight.
+        ("booking_without_basic", 37500, "Economy"),
+        # The link includes Basic, so the Basic fare is its price.
+        ("booking_including_basic", 19000, "Basic Economy"),
+        # Sellers that name no fare. Two add a price in yuan and one shows no price.
+        ("booking_many_sellers", 35600, None),
+    ],
+)
+def test_when_no_offer_is_left_out_the_lowest_total_is_the_cheapest_offer(fixture, amount, fare):
+    page = booking(fixture)
+    assert page.matching_options == []  # Google marks no offer on any of these pages.
+    reading = verified_reading(import_link(page.url), page, 1793826000)
+    assert (reading.amount_minor, reading.fare_name) == (amount, fare)
+    assert reading.evidence.eligibility_verified and reading.price_basis == "total"
+    assert reading.schedule is not None
+
+
+def offer(name, price="", button="Continue"):
+    return {"label": f"Continue to book with {name}{price}", "button": button}
+
+
+BASIC = ("United, Basic Economy", " for 325 US dollars")
+LIGHT = ("United, Light", " for 375 US dollars")
+ECONOMY = offer("United, Economy", " for 375 US dollars")
+PLUS = offer("United, Economy Plus", " for 476 US dollars")
+
+
+@pytest.mark.parametrize(
+    "offers,code",
+    [
+        # The link leaves Basic out, so Google cannot be counting this one.
+        ([offer(*BASIC), ECONOMY], "ambiguous_fare"),
+        ([offer("United, BASIC", " for 375 US dollars"), PLUS], "ambiguous_fare"),
+        # Cheaper than the lowest total, which must then belong to something else.
+        ([offer("United, Light", " for 325 US dollars"), ECONOMY], "price_disagreement"),
+        # Left out, though the total is its price: Google has yet to mark the match.
+        ([offer(*LIGHT, button="Continue anyway"), PLUS], "ambiguous_fare"),
+        ([offer(*LIGHT, button="Continue without a bag"), PLUS], "ambiguous_fare"),
+        ([], "ambiguous_fare"),
+        ([offer("United airline")], "ambiguous_fare"),
+        ([offer("United, Economy", " for 375 Canadian dollars")], "ambiguous_fare"),
+        ([offer("United, Economy", " for 376 US dollars")], "price_disagreement"),
+    ],
+)
+def test_unmarked_offers_that_do_not_explain_the_total_yield_no_price(offers, code):
+    page = replace(booking("booking_without_basic"), offers=offers)
+    with pytest.raises(QuoteUnavailable, match=code):
+        verified_reading(import_link(page.url), page, 1)
+
+
+@pytest.mark.parametrize(
+    "fixture,shown,other",
+    [
+        ("booking_without_basic", "(exclude Basic)", "(include Basic)"),
+        ("booking_including_basic", "(include Basic)", "(exclude Basic)"),
+        ("public_booking_usd", "(exclude Basic)", "(include Basic)"),
+    ],
+)
+def test_a_page_showing_the_other_basic_choice_is_not_this_search(fixture, shown, other):
+    page = booking(fixture)
+    assert shown in page.body
+    page = replace(page, body=page.body.replace(shown, other))
+    with pytest.raises(QuoteUnavailable, match="incomplete_trip_context"):
+        verified_reading(import_link(page.url), page, 1)
+
+
+def test_offers_at_one_price_keep_the_order_google_lists_them_in():
+    page = booking("booking_without_basic")
+    page = replace(page, offers=[offer("United, Economy Plus", " for 375 US dollars"), ECONOMY])
+    assert verified_reading(import_link(page.url), page, 1).fare_name == "Economy Plus"
+
+
+def test_the_cheapest_seller_can_be_one_that_charges_in_another_currency():
+    page = booking("booking_many_sellers")
+    price = " for 350 US dollars (Equivalent to 2347 Chinese yuan on China Southern)"
+    offers = [*page.offers, offer("China Southern airline", price)]
+    page = replace(page, summary_prices=["350 US dollars"], offers=offers)
+    assert verified_reading(import_link(page.url), page, 1).amount_minor == 35000
+
+
+def test_a_marked_offer_needs_no_fare_name(evidence):
+    page = replace(evidence, matching_options=["Continue to book with Expedia for 309 US dollars"])
+    reading = verified_reading(import_link(page.url), page, 1)
+    assert (reading.amount_minor, reading.fare_name) == (30900, None)
 
 
 @pytest.mark.parametrize(
@@ -138,9 +250,7 @@ def test_captured_price_flows_through_durable_monitoring(service, clock, evidenc
 def test_captured_party_total_and_currency_are_not_inferred_from_unit_fare(
     fixture, amount, currency, precision
 ):
-    page = PageEvidence(
-        **json.loads((Path(__file__).parent / f"fixtures/{fixture}.json").read_text())["page"]
-    )
+    page = booking(fixture)
     reading = verified_reading(import_link(page.url), page, 1793826000)
     assert reading.amount_minor == amount
     assert reading.currency == currency
@@ -155,11 +265,7 @@ def test_captured_party_total_and_currency_are_not_inferred_from_unit_fare(
 
 
 def test_roundtrip_verifies_each_selected_direction_and_total():
-    page = PageEvidence(
-        **json.loads((Path(__file__).parent / "fixtures/selected_roundtrip.json").read_text())[
-            "page"
-        ]
-    )
+    page = booking("selected_roundtrip")
     target = import_link(page.url)
     reading = verified_reading(target, page, 1793826000)
     assert reading.amount_minor == 57700

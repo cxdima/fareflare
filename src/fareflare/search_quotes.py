@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 
 from fareflare.contracts import CURRENCIES, FlightLeg, JourneySlice, ObservedOffer, Reading
+from fareflare.limits import ROUTE_SEARCHES, cabin
 from fareflare.links import import_link
 from fareflare.public_quotes import (
     PageEvidence,
@@ -45,7 +46,7 @@ def verified_search_minimum(target: dict, page: SearchPageEvidence) -> int:
         or page.stops_label != "Nonstop, Stops, Selected"
         or page.passenger_label not in ("1 passenger", "1 passenger, change number of passengers.")
         or "One way" not in body
-        or "Economy (exclude Basic)" not in body
+        or cabin(ROUTE_SEARCHES) not in body
         or "Prices include required taxes + fees for 1 adult." not in body
         or f"Currency{currency}" not in body.replace(" ", "")
         or page.more_results
@@ -125,6 +126,6 @@ def verified_search_reading(
         reading,
         target_id=target["id"],
         source="google-flights-public-search",
-        evidence=replace(reading.evidence, adapter_version="public-search-v1"),
+        evidence=replace(reading.evidence, adapter_version="public-search-v2"),
         observed_offer=offer,
     )

@@ -266,6 +266,11 @@ def price_facts(message: Any) -> str:
     return _token(facts)
 
 
+def excludes_basic(message: Any) -> bool:
+    """Whether a search, or the one a flight was chosen from, leaves Basic fares out."""
+    return message.exclude_basic == 1
+
+
 def constraint_hash(message: Any, query: dict[str, str]) -> str:
     """Everything beyond the named facts that may decide a price, as one hash: the
     parameters of unknown meaning and the page language, and the canonical message,

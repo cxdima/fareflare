@@ -2,19 +2,19 @@
 
 This adapter verifies one or two adults, nonstop one-way or round-trip
 economy itineraries, USD/JPY, and the US English page. A price is usable only when the
-summary and Google's explicitly search-matching booking option agree.
+summary agrees with the booking option it belongs to (``_lowest_offer``).
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
 from fareflare.contracts import CURRENCIES, CollectionFailure, QuoteEvidence, Reading, SliceTimes
-from fareflare.limits import FLIGHTS
-from fareflare.links import import_link
+from fareflare.limits import FLIGHTS, WITH_BASIC, WITHOUT_BASIC
+from fareflare.links import excludes_basic, import_link, parse_token
 from fareflare.refusals import LinkRefused
 
 QuoteUnavailable = CollectionFailure
@@ -29,6 +29,8 @@ class PageEvidence:
     selected_text: str
     flight_numbers: list[str]
     departure_dates: list[str]
+    # Every booking option shown: the ``label`` of its button, and what the ``button`` says.
+    offers: list[dict] = field(default_factory=list)
 
 
 def collection_refusal(target: dict) -> str | None:
@@ -113,6 +115,47 @@ def _money(label: str, currency: str) -> int:
     return amount
 
 
+# A booking option's button names its seller, the fare if the seller lists several, and
+# the price. A seller that charges in another currency adds that amount in brackets.
+_OFFER = re.compile(
+    r"Continue to book with (?:.+, (?P<fare>.+)|.+) for (?P<price>.+?)(?: \(Equivalent to .+\))?"
+)
+
+
+def _offer(label: str, currency: str) -> tuple[int, str | None]:
+    """A booking option's price, and its fare when the seller names one."""
+    offer = _OFFER.fullmatch(_normal(label))
+    if not offer or len(offer["fare"] or "") > 120:
+        raise QuoteUnavailable("unrecognized_fare")
+    return _money(offer["price"], currency), offer["fare"]
+
+
+def _lowest_offer(page: PageEvidence, currency: str, without_basic: bool) -> tuple[int, str | None]:
+    """The booking option the lowest total has to belong to.
+
+    Beside options the search leaves out, whose buttons say "Continue anyway", Google
+    marks the cheapest one that matches. With none left out it marks nothing: every
+    option matches, so the lowest total is the cheapest one listed. A Basic fare cannot
+    match a link that leaves Basic out, so a page that counts one is not believed.
+    """
+    marked = page.matching_options
+    if marked or any(offer["button"] != "Continue" for offer in page.offers):
+        if len(marked) != 1:
+            raise QuoteUnavailable("ambiguous_fare")
+        return _offer(marked[0], currency)
+    if without_basic and any("basic" in offer["label"].lower() for offer in page.offers):
+        raise QuoteUnavailable("ambiguous_fare")
+    matching = []
+    for offer in page.offers:
+        try:
+            matching.append(_offer(offer["label"], currency))
+        except QuoteUnavailable:
+            continue  # A seller without a price here cannot be the lowest total.
+    if not matching:
+        raise QuoteUnavailable("ambiguous_fare")
+    return min(matching, key=lambda offer: offer[0])
+
+
 def verified_reading(target: dict, page: PageEvidence, observed_at: int) -> Reading:
     supported_target(target)
     try:
@@ -128,12 +171,16 @@ def verified_reading(target: dict, page: PageEvidence, observed_at: int) -> Read
         "s." if adults > 1 else "."
     )
     trip_label = "Round trip" if len(target["segments"]) == 2 else "One way"
+    # Some pages do not say whether their search counts Basic fares. None may disagree.
+    without_basic = excludes_basic(parse_token(target["provider_query"]["tfs"]))
+    other_search = WITH_BASIC if without_basic else WITHOUT_BASIC
     if (
         trip_label not in body
         or party not in body
         or taxes not in body
         or "Currency" + currency not in body.replace(" ", "")
         or "Economy" not in selected
+        or other_search in body
     ):
         raise QuoteUnavailable("incomplete_trip_context")
     segments = target["segments"]
@@ -171,15 +218,12 @@ def verified_reading(target: dict, page: PageEvidence, observed_at: int) -> Read
             or re.findall(r"\(([A-Z]{3})\)", section) != [leg["origin"], leg["destination"]]
         ):
             raise QuoteUnavailable("flight_identity_mismatch")
-    if len(page.summary_prices) != 1 or len(page.matching_options) != 1:
+    if len(page.summary_prices) != 1:
         raise QuoteUnavailable("ambiguous_fare")
+    # The options come first: until they are all there, the total may not be either.
+    amount, fare = _lowest_offer(page, currency, without_basic)
     summary = _money(_normal(page.summary_prices[0]), currency)
-    option = re.fullmatch(
-        r"Continue to book with (.+), (.+) for (.+)", _normal(page.matching_options[0])
-    )
-    if not option or len(option[2]) > 120:
-        raise QuoteUnavailable("unrecognized_fare")
-    if summary != _money(option[3], currency):
+    if summary != amount:
         raise QuoteUnavailable("price_disagreement")
     times = [
         slice_times(section, segment["legs"][0]["origin"], segment["legs"][0]["destination"])
@@ -191,10 +235,10 @@ def verified_reading(target: dict, page: PageEvidence, observed_at: int) -> Read
         currency,
         observed_at,
         "google-flights-public-browser",
-        fare_name=option[2],
+        fare_name=fare,
         price_basis="total",
         evidence=QuoteEvidence(
-            "public-dom-v2",
+            "public-dom-v3",
             True,
             True,
             True,

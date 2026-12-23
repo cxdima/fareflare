@@ -74,6 +74,7 @@ _PAGE_SIGNS = (
     ("booking_options", "booking options"),
     ("lowest_total", "lowest total price"),
     ("cheapest_match", "cheapest option matching your search"),
+    ("left_out", "continue anyway"),
     ("price_insights", "price insights"),
     ("getting_prices", "getting prices"),
     ("loading", "loading"),
@@ -117,8 +118,8 @@ def _home_page(text: str) -> bool:
     )
 
 
-# Scope prices to the summary and the explicit eligibility marker. In particular,
-# never select the cheapest dollar amount from the page or click a booking button.
+# Scope prices to the summary and the booking options' own buttons, which say what they
+# sell. Never take another dollar amount from the page or click a booking button.
 _SNAPSHOT = r"""
 const norm = s => s.replace(/\s+/g, ' ').trim();
 const leaves = [...document.querySelectorAll('body *')].filter(e => !e.children.length);
@@ -126,10 +127,11 @@ const visible = e => !!e.getClientRects().length && getComputedStyle(e).visibili
 const totals = leaves.filter(e => norm(e.textContent) === 'Lowest total price' && visible(e));
 const prices = totals.flatMap(e => [...(e.closest('[role="text"]')?.querySelectorAll('[aria-label]') || [])]
     .filter(visible).map(n => n.getAttribute('aria-label')));
+const offers = [...document.querySelectorAll('button[aria-label^="Continue to book with "]')].filter(visible);
 const markers = leaves.filter(e => norm(e.textContent) === 'Cheapest option matching your search' && visible(e));
 const matching = markers.flatMap(marker => {
     for (let node = marker.parentElement; node && node !== document.body; node = node.parentElement) {
-        const buttons = [...node.querySelectorAll('button[aria-label^="Continue to book with "]')].filter(visible);
+        const buttons = offers.filter(e => node.contains(e));
         if (buttons.length > 1) return [];
         if (buttons.length === 1) return [buttons[0].getAttribute('aria-label')];
     }
@@ -148,7 +150,8 @@ return {
         .filter(e => visible(e) && /^[A-Z0-9]{2,3} \d{1,5}[A-Z]?$/.test(norm(e.textContent)))
         .map(e => norm(e.textContent)) : [],
     departure_dates: section ? [...section.querySelectorAll('[data-outbound-date]')]
-        .map(e => e.getAttribute('data-outbound-date')) : []
+        .map(e => e.getAttribute('data-outbound-date')) : [],
+    offers: offers.map(e => ({label: e.getAttribute('aria-label'), button: norm(e.textContent)}))
 };
 """
 
@@ -263,10 +266,14 @@ def _checked_body(browser: WebDriver) -> str:
 
 
 def _booking_ready(text: str) -> bool:
-    # Insights and unrelated offers can still be loading after the selected fare.
+    # Insights and unrelated offers can still be loading after the selected fare. Beside
+    # options the search leaves out, wait for Google's mark: the page may change with it.
+    # Whether what is shown settles the price is for ``verified_reading`` to say.
     normalized = " ".join(text.split())
-    return (
-        "Lowest total price" in normalized and "Cheapest option matching your search" in normalized
+    options = normalized.partition("Booking options")[2]
+    return "Lowest total price" in normalized and (
+        "Cheapest option matching your search" in normalized
+        or ("Continue" in options and "Continue anyway" not in options)
     )
 
 
@@ -409,6 +416,7 @@ class PublicGoogleFlightsProvider:
         deadline = _CollectionDeadline()
         phase = "browser_start"
         shown = ""  # The page text last seen while waiting for the price summary.
+        waiting = "page"  # What the page last lacked while its price was being verified.
         try:
             driver = batch.browser_for(target)
             phase = "navigation"
@@ -435,17 +443,20 @@ class PublicGoogleFlightsProvider:
                 [button for button in current if button.is_displayed()][index].click()
 
             def expanded(browser):
+                nonlocal waiting
                 _check_page(browser)
                 browser.set_script_timeout(deadline.remaining(10))
                 snapshot = PageEvidence(**browser.execute_script(_SNAPSHOT))
                 _check_text(snapshot.body)
                 if len(snapshot.flight_numbers) < len(target["segments"]):
+                    waiting = "flight_numbers"
                     return False
                 try:
                     return verified_reading(target, snapshot, int(self.clock()))
                 except QuoteUnavailable as exc:
                     if exc.code not in _PENDING_QUOTE_CODES:
                         raise
+                    waiting = exc.code
                     return False
 
             phase = "evidence"
@@ -474,7 +485,7 @@ class PublicGoogleFlightsProvider:
                     len(shown) // 100 * 100,
                 )
             else:
-                log.warning("Public browser timeout phase=%s", phase)
+                log.warning("Public browser timeout phase=%s waiting=%s", phase, waiting)
             raise QuoteUnavailable("timeout") from None
         except (WebDriverException, TypeError, KeyError, IndexError) as exc:
             # WebDriver diagnostics can contain page data; return only stable codes.
@@ -499,6 +510,7 @@ class PublicGoogleFlightsProvider:
         deadline = _CollectionDeadline()
 
         phase = "search_navigation"
+        waiting = "page"  # What the page last lacked while its price was being verified.
         try:
             driver = batch.load(batch.browser_for(target), target, deadline)
 
@@ -533,7 +545,7 @@ class PublicGoogleFlightsProvider:
             expansions = 0
 
             def complete_results(browser):
-                nonlocal expansions
+                nonlocal expansions, waiting
                 _checked_body(browser)
                 driver.set_script_timeout(deadline.remaining(10))
                 evidence = SearchPageEvidence(**browser.execute_script(_SEARCH_SNAPSHOT, currency))
@@ -558,10 +570,11 @@ class PublicGoogleFlightsProvider:
                 except QuoteUnavailable as exc:
                     if exc.code in ("unexpected_page", "itinerary_changed"):
                         raise
+                    waiting = exc.code
                     return False
 
             search = wait_for(complete_results)
-            phase = "search_selection"
+            phase, waiting = "search_selection", "page"
             driver.set_script_timeout(deadline.remaining(10))
             fresh = SearchPageEvidence(**driver.execute_script(_SEARCH_SNAPSHOT, currency))
             if (
@@ -622,11 +635,13 @@ class PublicGoogleFlightsProvider:
             details[0].click()
 
             def expanded(browser):
+                nonlocal waiting
                 _check_page(browser)
                 driver.set_script_timeout(deadline.remaining(10))
                 evidence = PageEvidence(**browser.execute_script(_SNAPSHOT))
                 _check_text(evidence.body)
                 if not evidence.flight_numbers:
+                    waiting = "flight_numbers"
                     return False
                 try:
                     return verified_search_reading(
@@ -635,6 +650,7 @@ class PublicGoogleFlightsProvider:
                 except QuoteUnavailable as exc:
                     if exc.code not in _PENDING_QUOTE_CODES:
                         raise
+                    waiting = exc.code
                     return False
 
             reading = wait_for(expanded)
@@ -652,7 +668,7 @@ class PublicGoogleFlightsProvider:
         except QuoteUnavailable:
             raise
         except TimeoutException:
-            log.warning("Public search timeout phase=%s", phase)
+            log.warning("Public search timeout phase=%s waiting=%s", phase, waiting)
             raise QuoteUnavailable("timeout") from None
         except (WebDriverException, TypeError, KeyError, IndexError, ValueError) as exc:
             log.warning(

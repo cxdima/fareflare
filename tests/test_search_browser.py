@@ -256,6 +256,55 @@ def test_search_price_change_is_not_recorded_without_agreement_with_results(
     driver.quit.assert_called_once()
 
 
+def test_a_search_timeout_names_what_the_results_lacked(search_browser, polling_wait, caplog):
+    data, target, driver, _, _, select, _, _ = search_browser
+    # On some routes Google does not say whether its results count Basic fares.
+    body = data["search"]["body"].replace("Economy (exclude Basic)", "Economy")
+    driver.execute_script.side_effect = None
+    driver.execute_script.return_value = {**data["search"], "body": body}
+    with pytest.raises(QuoteUnavailable, match="timeout"):
+        PublicGoogleFlightsProvider().collect(target)
+    line = "Public search timeout phase=search_results waiting=incomplete_trip_context\n"
+    assert line in caplog.text
+    select.click.assert_not_called()
+
+
+@pytest.mark.parametrize("phase", ["search_selection", "search_booking"])
+def test_a_later_search_timeout_does_not_repeat_what_the_results_lacked(
+    search_browser, polling_wait, caplog, phase
+):
+    data, target, driver, _, _, _, _, _ = search_browser
+    loading = {**data["search"], "rows": []}
+    driver.execute_script.side_effect = [loading, data["search"], data["search"]]
+    driver.find_element.return_value.text = data["search"]["body"]  # No booking page follows.
+    shown = driver.find_elements.side_effect
+    if phase == "search_selection":
+        driver.find_elements.side_effect = lambda by, selector: (
+            [] if "Select flight" in selector else shown(by, selector)
+        )
+    with pytest.raises(QuoteUnavailable, match="timeout"):
+        PublicGoogleFlightsProvider().collect(target)
+    assert f"Public search timeout phase={phase} waiting=page\n" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "lacking,waiting",
+    [
+        ({"flight_numbers": []}, "flight_numbers"),
+        ({"summary_prices": ["192 US dollars"]}, "price_disagreement"),
+    ],
+)
+def test_a_search_timeout_names_what_the_booking_page_lacked(
+    search_browser, polling_wait, caplog, lacking, waiting
+):
+    data, target, driver, _, _, _, _, _ = search_browser
+    booking = {**data["booking"], **lacking}
+    driver.execute_script.side_effect = [data["search"], data["search"], *[booking] * 3]
+    with pytest.raises(QuoteUnavailable, match="timeout"):
+        PublicGoogleFlightsProvider().collect(target)
+    assert f"Public search timeout phase=search_booking waiting={waiting}\n" in caplog.text
+
+
 def test_search_challenge_after_selection_stops_before_booking_capture(search_browser, caplog):
     data, target, driver, _, _, select, _, _ = search_browser
 
