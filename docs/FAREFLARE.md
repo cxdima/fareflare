@@ -71,7 +71,7 @@ Open **Price history** on a monitor to compare **All loaded**, **Past 7 days**, 
 **Past 30 days**. Latest, lowest, highest, and change figures use only loaded
 observations inside that range. **Load earlier observations** extends the data
 available for those comparisons. The chart positions observations by time and
-breaks its line across gaps longer than twice the monitor's requested interval.
+breaks its line where two checks in a row recorded no price.
 The table retains each recorded total and, for route searches, the matching flight
 when recorded. The chart does not fill missing checks with estimated prices.
 

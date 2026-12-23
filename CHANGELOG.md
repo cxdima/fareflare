@@ -8,6 +8,16 @@ Notable changes to Fareflare. The format follows
 
 ### Added
 
+- **Check prices in your own Chrome while Google refuses the service's browser.** An admin
+  connects a Chrome with the Fareflare extension, under Admin, then Controls. It opens
+  each chosen flight whose price is 30 minutes old in a tab that closes by itself, at
+  most one a minute, while Chrome is running. Its prices follow the same rules, join the
+  same history and send the same alerts. A human check is left to the person. While it
+  keeps a price current, the worker's failed checks are no longer reported for that
+  flight. Route searches are not covered. The API's price history now says how long each
+  price lasts (`lasts_seconds`), so the price chart breaks its line only where checks were
+  missed, whichever browser made them. See
+  [Check prices in Chrome](docs/CHROME_EXTENSION.md).
 - **Release and link tooling for maintainers.** The production release runs from
   versioned scripts in `scripts/release/`: build, image check, push (skipping images
   production already runs, writing the deployment's image values only after every push

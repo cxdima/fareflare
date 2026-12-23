@@ -31,6 +31,9 @@ from fareflare.switches import switches
 _SESSION_LIFETIME = 7 * 86400
 _MAX_SESSIONS = 10
 _MAX_KEYS = 10
+# Longer than an API key's: a connected Chrome's can only fetch flights to check and send
+# their pages.
+CHROME_KEY_SECONDS = 365 * 86400
 _SCRYPT_N = 2**17
 _SCRYPT_R = 8
 _SCRYPT_P = 1
@@ -72,6 +75,15 @@ class IncorrectPassword(ValueError):
     Distinct from ``AuthenticationFailed``: the session is still valid, so the
     browser must not treat this as having been signed out.
     """
+
+
+def _key_name(name: object) -> bool:
+    """Whether a person's name for a key fits on one line of a list."""
+    return (
+        isinstance(name, str)
+        and 1 <= len(name.strip()) <= 80
+        and not any(ord(character) < 32 for character in name)
+    )
 
 
 def _digest(value: str) -> str:
@@ -845,9 +857,7 @@ class Accounts:
 
     def issue_api_key(self, tenant: str, name: str, lifetime_seconds: int = 90 * 86400) -> dict:
         if (
-            not isinstance(name, str)
-            or not 1 <= len(name.strip()) <= 80
-            or any(ord(character) < 32 for character in name)
+            not _key_name(name)
             or type(lifetime_seconds) is not int
             or not 60 <= lifetime_seconds <= 365 * 86400
         ):
@@ -946,6 +956,78 @@ class Accounts:
                 continue
         raise Conflict("Concurrent key change; retry revocation")
 
+    def connect_chrome(self, tenant: str, name: str) -> dict:
+        """A key for the extension in one of an admin's Chromes. It is shown once.
+
+        It is no API key and is kept apart from them, so that neither can ever be used as
+        the other, not even by an older release that has never heard of Chromes.
+        """
+        token, now = secrets.token_urlsafe(32), self._now()
+        for _ in range(5):
+            account = self._account(tenant)
+            if account.data.get("role") != "admin" or not _key_name(name):
+                raise ValueError("An admin connects a Chrome, under a name of up to 80 characters")
+            chrome = Document(
+                "chrome:" + _digest(token),
+                "chromes",
+                {
+                    "tenant": tenant,
+                    "name": name.strip(),
+                    "created_at": now,
+                    "expires_at": now + CHROME_KEY_SECONDS,
+                    "auth_epoch": account.data["auth_epoch"],
+                },
+                due=now,
+                expires_at=now + CHROME_KEY_SECONDS,
+            )
+            listed = [*account.data.get("chrome_ids", []), _digest(token)]
+            try:
+                self.store.commit([chrome, account.update({**account.data, "chrome_ids": listed})])
+                return {"id": _digest(token), "key": token}
+            except Conflict:
+                continue
+        raise Conflict("The account changed while a Chrome was being connected; try again")
+
+    def _chrome_admin(self, chrome: Document) -> Document | None:
+        """The admin whose Chrome it is, for as long as they are one and their account lists it."""
+        admin = self._active(chrome.data["tenant"])
+        works = (
+            admin is not None
+            and admin.data.get("role") == "admin"
+            and chrome.key.removeprefix("chrome:") in admin.data.get("chrome_ids", [])
+            and admin.data["auth_epoch"] == chrome.data["auth_epoch"]
+            and chrome.data["expires_at"] > self._now()
+        )
+        return admin if works else None
+
+    def chrome(self, token: object) -> Document | None:
+        """The connected Chrome that a key belongs to, while the key works."""
+        if not isinstance(token, str) or not _TOKEN.fullmatch(token):
+            return None
+        chrome = self.store.get("chrome:" + _digest(token))
+        return chrome if chrome and self._chrome_admin(chrome) else None
+
+    def chromes(self) -> list[tuple[Document, Document]]:
+        """The connected Chromes whose keys work, newest first, each with its admin."""
+        found = [self.store.get(listed.key) for listed in reversed(self.store.query("chromes"))]
+        return [(admin, item) for item in found if item and (admin := self._chrome_admin(item))]
+
+    def disconnect_chrome(self, identifier: str) -> Document | None:
+        """End a Chrome's key at once. Returns the Chrome it was, unless it had ended."""
+        if not re.fullmatch(r"[a-f0-9]{64}", identifier):
+            return None
+        chrome = self.store.get("chrome:" + identifier)
+        if not chrome or not self._chrome_admin(chrome):
+            return None
+
+        def unlist(data: dict) -> dict:
+            # The role may have ended meanwhile, and its Chromes with it.
+            listed = data.get("chrome_ids", [])
+            return {**data, "chrome_ids": [other for other in listed if other != identifier]}
+
+        self._change(chrome.data["tenant"], unlist)
+        return chrome
+
     def _confirm_password(self, account: Document, password: str, purpose: str) -> None:
         """Check the signed-in person's password before a sensitive account change."""
         self._login_limit.consume(purpose + "-" + _digest(account.data["id"]))
@@ -992,9 +1074,15 @@ class Accounts:
 
     @staticmethod
     def _revoked(data: dict) -> dict:
-        """Account data with every session, API key, connected application and Telegram
-        link revoked: all of them are bound to the authentication epoch."""
-        return {**data, "auth_epoch": data["auth_epoch"] + 1, "session_ids": [], "key_ids": []}
+        """Account data with every session, API key, connected Chrome, connected application
+        and Telegram link revoked: all of them are bound to the authentication epoch."""
+        return {
+            **data,
+            "auth_epoch": data["auth_epoch"] + 1,
+            "session_ids": [],
+            "key_ids": [],
+            "chrome_ids": [],
+        }
 
     # Two-step sign-in with an authenticator app.
 
@@ -1424,6 +1512,7 @@ class Accounts:
                 data["role"] = "admin"
             else:
                 data.pop("role", None)
+                data.pop("chrome_ids", None)  # A role given back does not reconnect a Chrome.
             return data
 
         return self._public(self._change(account.data["id"], change, statuses=("active",)))

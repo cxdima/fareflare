@@ -283,7 +283,8 @@ twelve hours from that sign-in. Every admin action is written to an audit log
 The **Controls** tab holds two switches stored in `configuration:admin`: pausing new
 sign-ups (existing accounts keep working) and pausing every price check (the worker skips
 collection; due flights are checked once it is turned off). Both are recorded in the
-activity log.
+activity log. The same tab [connects a Chrome](CHROME_EXTENSION.md) that checks prices while
+Google refuses the worker.
 
 ## Accounts and capacity
 
@@ -580,8 +581,8 @@ not bring prices back. Some refusals, also since that day, arrive as a blank pag
 logged as a `timeout` with `page=none chars=0`. Google's
 [robots.txt](https://www.google.com/robots.txt) also asks automated clients not to load
 `/travel/flights/booking` or `/travel/flights/search`. Fareflare does not answer human checks or disguise its
-browser, so no setting here ends such a refusal: dependable prices need Google to
-accept these checks again, or another source of fares.
+browser, so no setting here ends such a refusal. Until Google accepts these checks again,
+an admin's own Chrome can [open the flights instead](CHROME_EXTENSION.md).
 
 When Google turns the browser away, the check fails as `challenge` (its robot
 check: the `/sorry` page, which arrives as HTTP 429 with a reCAPTCHA, or "unusual
@@ -659,6 +660,20 @@ flight page loaded. Route searches log the same line as `Public search refused`.
 Many refusals across different flights in a day can indicate trouble reaching
 Google. Look for `challenge`, `flights_home` and `provider_error` in the run's
 `failure_codes`.
+
+A [connected Chrome](CHROME_EXTENSION.md) logs its failures from the API, with the same codes
+and labels:
+
+```text
+Connected Chrome timeout page=loading chars=0
+Connected Chrome check failed code=timeout
+```
+
+Its checks count in the `health:worker` hours beside the worker's, so the status page can
+show an hour as degraded while every flight has a recent price. A price it recorded has
+the source `google-flights-connected-chrome`. It stays current for an hour, or for twice the
+flight's check interval when that is over 30 minutes. Until then the dashboard, the bot and
+the API do not mention the worker's failed checks for that flight; the admin panel does.
 
 In Lambda, Chromium runs with `--no-sandbox` and `--no-zygote` and keeps its
 renderers in their own processes. It used to run with `--single-process`, and the

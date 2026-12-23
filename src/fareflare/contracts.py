@@ -11,6 +11,10 @@ from typing import Protocol, runtime_checkable
 # RETRY_SECONDS later. A shared provider pause can delay when it actually runs.
 CHECK_INTERVAL_SECONDS = 10 * 60
 RETRY_SECONDS = 15 * 60
+# A connected Chrome (``connected_chrome.py``) stands in while the worker gets no prices, so
+# it checks a flight only once its price is this old. Its prices carry their own source.
+CHROME_INTERVAL_SECONDS = 30 * 60
+CONNECTED_CHROME = "google-flights-connected-chrome"
 
 
 @dataclass(frozen=True)
@@ -130,6 +134,13 @@ class Reading:
     observed_offer: ObservedOffer | None = None
     # One entry per direction of the priced itinerary, or None when not verified.
     schedule: tuple[SliceTimes, ...] | None = None
+
+
+def price_lasts(source: str, interval_seconds: int) -> int:
+    """Seconds until the browser that recorded a price is due to replace it."""
+    if source == CONNECTED_CHROME:
+        return max(interval_seconds, CHROME_INTERVAL_SECONDS)
+    return interval_seconds
 
 
 class PriceProvider(Protocol):

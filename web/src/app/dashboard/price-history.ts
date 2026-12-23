@@ -1,15 +1,14 @@
-import type { Observation } from '../core/types';
+import type { Observation, RecordedPrice } from '../core/types';
 import { flightNumbers } from './shared/presentation';
 
 export type HistoryRange = 'all' | '7' | '30';
-export type HistoryPoint = { x: number; y: number; observation: Observation };
+export type HistoryPoint = { x: number; y: number; observation: RecordedPrice };
 
 /** Derives comparisons and chart geometry from recorded totals, without interpolation. */
 export function priceHistory(
-  observations: readonly Observation[],
+  observations: readonly RecordedPrice[],
   range: HistoryRange,
   now: number,
-  interval: number,
 ) {
   const cutoff = range === 'all' ? -Infinity : now - Number(range) * 86400;
   const items = observations
@@ -29,10 +28,11 @@ export function priceHistory(
   const segments: HistoryPoint[][] = [];
   for (const point of points) {
     const segment = segments.at(-1);
-    const previous = segment?.at(-1);
+    const previous = segment?.at(-1)?.observation;
+    // Two checks in a row should have replaced the previous price by then.
     if (
       !previous ||
-      point.observation.observed_at - previous.observation.observed_at > interval * 2
+      point.observation.observed_at > previous.observed_at + 2 * previous.lasts_seconds
     ) {
       segments.push([point]);
     } else {

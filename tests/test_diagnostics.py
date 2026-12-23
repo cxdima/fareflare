@@ -151,6 +151,23 @@ def test_delayed_diagnostic_delivery_never_reports_an_obsolete_state(service, fl
     assert len(sink.notices) == 1 and pending(service) == []
 
 
+def test_a_stop_that_overtakes_a_waiting_warning_is_still_followed_by_a_recovery(
+    service, flight_url, clock
+):
+    service.set_preferences("alice", diagnostics=True)
+    monitor = service.create_monitor("alice", flight_url, "stopped-meanwhile")
+    fail(service, clock, times=FAILURE_NOTICE_THRESHOLD)
+    assert service.deliver_notices(Recorder(outcome=False)) == 0  # Telegram is away for a while.
+    clock[0] += 301
+    fail(service, clock, code="unsupported_itinerary")
+    sink = Recorder()
+    assert service.deliver_notices(sink) == 1
+    service.retry_collection("alice", monitor["id"])
+    succeed(service, monitor, clock)
+    assert service.deliver_notices(sink) == 1
+    assert [n["kind"] for n in sink.notices] == ["collection_blocked", "collection_recovered"]
+
+
 def test_a_delayed_warning_reports_the_current_streak_or_drops_it(service, flight_url, clock):
     service.set_preferences("alice", diagnostics=True)
     monitor = service.create_monitor("alice", flight_url, "fresh-notice")

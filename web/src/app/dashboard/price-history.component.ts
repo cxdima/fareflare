@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { ApiService } from '../core/api.service';
 import { RegionalFormat } from '../core/regional-format';
-import type { Monitor, Observation, Page } from '../core/types';
+import type { Monitor, Page, RecordedPrice } from '../core/types';
 import { ActionState } from './shared/action-state';
 import { DialogComponent } from './shared/dialog.component';
 import { flightNumbers, routeName } from './shared/presentation';
@@ -29,7 +29,7 @@ export class PriceHistoryComponent implements OnInit, OnDestroy {
   readonly monitor = input.required<Monitor>();
   readonly closed = output<void>();
   readonly action = new ActionState();
-  readonly items = signal<Observation[]>([]);
+  readonly items = signal<RecordedPrice[]>([]);
   readonly cursor = signal<string | null>(null);
   readonly loaded = signal(false);
   readonly range = signal<HistoryRange>('all');
@@ -46,9 +46,7 @@ export class PriceHistoryComponent implements OnInit, OnDestroy {
   private readonly api = inject(ApiService);
   private readonly controller = new AbortController();
   private readonly openedAt = Math.floor(Date.now() / 1000);
-  readonly view = computed(() =>
-    priceHistory(this.items(), this.range(), this.openedAt, this.monitor().interval_seconds),
-  );
+  readonly view = computed(() => priceHistory(this.items(), this.range(), this.openedAt));
   readonly rows = computed(() => [...(this.view()?.items ?? [])].reverse());
   readonly chartLabel = computed(() => {
     const view = this.view();
@@ -72,7 +70,7 @@ export class PriceHistoryComponent implements OnInit, OnDestroy {
   }
   async load(next?: string): Promise<void> {
     await this.action.run(async () => {
-      const page = await this.api.request<Page<Observation>>(
+      const page = await this.api.request<Page<RecordedPrice>>(
         `/v1/monitors/${this.monitor().id}/history${next ? '?cursor=' + encodeURIComponent(next) : ''}`,
         { signal: this.controller.signal },
       );

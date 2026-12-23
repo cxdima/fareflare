@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@ang
 import { ApiService } from '../../core/api.service';
 import type { AdminOverview, AdminSwitches } from '../../core/types';
 import { ActionState } from '../shared/action-state';
+import { AdminChromesComponent } from './admin-chromes.component';
 
 type Switch = keyof AdminSwitches;
 
@@ -9,6 +10,7 @@ type Switch = keyof AdminSwitches;
 @Component({
   selector: 'ff-admin-controls',
   standalone: true,
+  imports: [AdminChromesComponent],
   templateUrl: './admin-controls.component.html',
   styleUrl: './admin-controls.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

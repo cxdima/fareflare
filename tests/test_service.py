@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from unittest.mock import Mock
 
 import pytest
@@ -288,6 +289,16 @@ def test_out_of_order_event_discovery_waits_for_missing_sequence(
         "tracking_started",
         "new_low",
     ]
+
+
+def test_a_price_whose_text_no_reply_could_carry_is_refused(service, flight_url, clock):
+    monitor = service.create_monitor("alice", flight_url, "half-a-character")
+    reading = Reading(
+        monitor["target_id"], 30000, "USD", clock[0], "fixture", fare_name="Eco\ud800"
+    )
+    with pytest.raises(ValueError, match="Invalid price observation"):
+        service.record(reading, "broken-text")
+    assert service.record(replace(reading, fare_name="Éco +"), "sound-text") is True
 
 
 def test_failed_observation_transaction_never_advances_price_without_event(

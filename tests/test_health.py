@@ -1,9 +1,10 @@
 """The status page reports whether checks run and how the last day went."""
 
+import pytest
 from fastapi.testclient import TestClient
 
 from fareflare.api import create_app
-from fareflare.health import KEY, RETAINED_HOURS, record_run, status_report
+from fareflare.health import KEY, RETAINED_HOURS, record_check, record_run, status_report
 from fareflare.store import Conflict
 
 HOUR = 3600
@@ -34,6 +35,44 @@ def test_runs_are_folded_into_hourly_counters_and_old_hours_are_dropped(store):
     }
     assert len(data["hours"]) == 2
     assert all(int(start) > NOW - RETAINED_HOURS * HOUR for start in data["hours"])
+
+
+def test_a_check_from_just_before_the_hour_keeps_what_the_hour_has_counted(store):
+    hour = NOW - NOW % HOUR
+    record_run(store, hour, {"collected": 4, "alerts_sent": 2})
+    record_check(store, hour - 1, priced=True)
+    hours = store.get(KEY).data["hours"]
+    assert hours[str(hour)] == {"runs": 1, "collected": 4, "failed": 0, "alerts_sent": 2}
+    assert hours[str(hour - HOUR)] == {"collected": 1}
+
+
+@pytest.mark.parametrize("first", ["run", "check"])
+def test_a_run_and_a_chromes_check_that_end_together_both_count(store, monkeypatch, first):
+    def run():
+        record_run(store, NOW, {"collected": 2, "failed": 1, "alerts_sent": 3, "skipped": 4})
+
+    def check():
+        record_check(store, NOW, priced=True)
+
+    record_run(store, NOW - 60, {"collected": 1})
+    quick, slow = (run, check) if first == "run" else (check, run)
+    commit = store.commit
+
+    def overtaken(documents):
+        monkeypatch.setattr(store, "commit", commit)
+        quick()
+        commit(documents)
+
+    monkeypatch.setattr(store, "commit", overtaken)
+    slow()
+    data = store.get(KEY).data
+    assert data["hours"][str(NOW - NOW % HOUR)] == {
+        "runs": 2,
+        "collected": 4,
+        "failed": 1,
+        "alerts_sent": 3,
+    }
+    assert (data["last_worker_at"], data["skipped"]) == (NOW, 4)
 
 
 def test_a_new_installation_reports_that_nothing_is_recorded_yet(store):

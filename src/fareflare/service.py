@@ -24,6 +24,7 @@ from fareflare.collection_limits import (
 )
 from fareflare.contracts import (
     CHECK_INTERVAL_SECONDS,
+    CONNECTED_CHROME,
     RETRY_SECONDS,
     CollectionFailure,
     DeliverySink,
@@ -33,6 +34,7 @@ from fareflare.contracts import (
     Reading,
     RetryAwareProvider,
     SliceTimes,
+    price_lasts,
 )
 from fareflare.domain import AlertPolicy, evaluate
 from fareflare.failures import describe_failure
@@ -64,6 +66,37 @@ COLLECTING, IDLE, BLOCKED, EXPIRED = "targets", "targets_idle", "targets_blocked
 TARGET_PARTITIONS = (COLLECTING, IDLE, BLOCKED, EXPIRED)
 # A monitor in one of these states is sent its flight's alerts.
 WATCHING = ("pending", "active", "degraded")
+
+
+def outdated(observation: dict | None, interval_seconds: int, now: int) -> bool:
+    """Whether a flight has no price, or one that two checks in a row should have replaced."""
+    return observation is None or (
+        now - observation["observed_at"] > 2 * price_lasts(observation["source"], interval_seconds)
+    )
+
+
+def _failures(target: Document, now: int) -> tuple[int, str | None]:
+    """The checks that failed in a row, and why the last one did. None count while a
+    connected Chrome keeps the price current: then the worker's failures cost nobody one."""
+    data = target.data
+    latest = data.get("latest")
+    if (
+        target.partition != BLOCKED
+        and latest is not None
+        and latest["source"] == CONNECTED_CHROME
+        and not outdated(latest, data["interval_seconds"], now)
+    ):
+        return 0, None
+    return data.get("failures", 0), data.get("last_error")
+
+
+def collection_failure(exc: Exception) -> CollectionFailure:
+    """What went wrong with a check, as one finite code."""
+    if isinstance(exc, CollectionFailure):
+        return exc
+    # A fault outside the expected vocabulary is a defect worth finding.
+    log.warning("Unexpected collection error: %s", describe_failure(exc))
+    return CollectionFailure("collection_failed")
 
 
 class NotFound(LookupError):
@@ -337,24 +370,24 @@ class MonitoringService:
         monitor = self._monitor(tenant, monitor_id).data
         target = self.store.get("target:" + monitor["target_id"])
         assert target is not None
+        failures, last_error = _failures(target, self._now())
         return {
             **monitor,
             "target": target.data["spec"],
             "latest": target.data.get("latest"),
             # The lowest price this monitor has recorded since it started.
             "low_minor": monitor.get("rule_state", {}).get("low_minor"),
-            "last_error": target.data.get("last_error"),
-            "collection_failures": target.data.get("failures", 0),
+            "last_error": last_error,
+            "collection_failures": failures,
             "next_check_at": None
             if target.partition in (BLOCKED, EXPIRED)
             else max(target.due, resume_at),
             "collection_status": "blocked"
             if target.partition == BLOCKED
             else "retrying"
-            if target.data.get("last_error")
+            if last_error
             else "ready",
-            "stale": not target.data.get("latest")
-            or self._now() - target.data["latest"]["observed_at"] > monitor["interval_seconds"] * 2,
+            "stale": outdated(target.data.get("latest"), monitor["interval_seconds"], self._now()),
         }
 
     def _monitor_documents(self, tenant: str) -> list[Document]:
@@ -442,7 +475,7 @@ class MonitoringService:
         ).items
         return [d.data for d in reversed(docs)]
 
-    def _active_subscribers(self, target_id: str) -> list[Document]:
+    def active_subscribers(self, target_id: str) -> list[Document]:
         # Strong reads are required here. GSI lag must never drop an event or
         # strand a monitor's sequence cursor. Bounded to 1000 subscriptions.
         target = self.store.get("target:" + target_id)
@@ -476,7 +509,10 @@ class MonitoringService:
             or (
                 reading.fare_name is not None
                 and (
-                    not isinstance(reading.fare_name, str) or not 1 <= len(reading.fare_name) <= 120
+                    not isinstance(reading.fare_name, str)
+                    or not 1 <= len(reading.fare_name) <= 120
+                    # Half a character, which no reply could carry, would hide every price after it.
+                    or reading.fare_name.encode(errors="ignore").decode() != reading.fare_name
                 )
             )
             or reading.observed_at > self._now() + 60
@@ -528,9 +564,9 @@ class MonitoringService:
         # next success in a row. A manual restart already cleared the failures.
         recovered = []
         warned = data.get("failure_noticed")
-        if warned and not target.data.get("failures"):
+        if warned and not _failures(target, self._now())[0]:
             del data["failure_noticed"]
-            watchers = self._active_subscribers(reading.target_id)
+            watchers = self.active_subscribers(reading.target_id)
             # Older targets recorded only a boolean, without the recipients.
             if warned is not True:
                 watchers = [m for m in watchers if m.data["id"] in warned]
@@ -583,8 +619,10 @@ class MonitoringService:
             "lease_until": 0,
         }
         notices = []
+        # Not only the fifth: a connected Chrome's price may still have been current then.
         if not failure.retryable or (
-            failures == FAILURE_NOTICE_THRESHOLD and not data.get("failure_noticed")
+            _failures(target.update(data), self._now())[0] >= FAILURE_NOTICE_THRESHOLD
+            and not data.get("failure_noticed")
         ):
             notices = self._collection_notices(
                 subscribers,
@@ -652,20 +690,25 @@ class MonitoringService:
             if not notice or notice.partition != "notices_pending" or notice.due > self._now():
                 continue
             data = notice.data
+            untold = []
             try:
                 monitor = self.get_monitor(data["tenant"], data["monitor_id"])
+                status = monitor["collection_status"]
+                # A price may have ended the original streak while a
+                # failed delivery waited, followed by a new short streak.
+                short = (
+                    status == "retrying"
+                    and monitor["collection_failures"] < FAILURE_NOTICE_THRESHOLD
+                )
+                holds = status == _NOTICE_STATUS.get(data["kind"]) and not short
+                if data["kind"] != "collection_recovered" and (status == "ready" or short):
+                    untold = self._untold(monitor)
                 wanted = (
-                    callable(notify)
+                    holds
+                    and callable(notify)
                     and (notice.expires_at is None or notice.expires_at > self._now())
                     and self.preferences(data["tenant"])["diagnostics"]
                     and monitor["status"] in WATCHING
-                    and monitor["collection_status"] == _NOTICE_STATUS.get(data["kind"])
-                    # A price may have ended the original streak while a
-                    # failed delivery waited, followed by a new short streak.
-                    and (
-                        data["kind"] != "collection_failing"
-                        or monitor["collection_failures"] >= FAILURE_NOTICE_THRESHOLD
-                    )
                     and not self.notifications_muted(monitor)
                 )
             except (NotFound, ValueError):
@@ -706,12 +749,26 @@ class MonitoringService:
                             notice.data,
                             partition="notices_done",
                             expires_at=self._now() + 7 * 86400,
-                        )
+                        ),
+                        *untold,
                     ]
                 )
             except Conflict:
                 continue
         return sent
+
+    def _untold(self, monitor: dict) -> list[Document]:
+        """For trouble that ended before its watcher heard of it: nothing then says that
+        checks work again, and the next trouble is told as if it were the first."""
+        target = self.store.get("target:" + monitor["target_id"])
+        warned = target.data.get("failure_noticed") if target else None
+        # Older targets recorded only a boolean, without the recipients.
+        if target is None or not isinstance(warned, list) or monitor["id"] not in warned:
+            return []
+        data = {k: v for k, v in target.data.items() if k != "failure_noticed"}
+        if others := [identifier for identifier in warned if identifier != monitor["id"]]:
+            data["failure_noticed"] = others
+        return [target.update(data)]
 
     @staticmethod
     def _verify_schedule(target: dict, reading: Reading) -> None:
@@ -856,7 +913,7 @@ class MonitoringService:
             ):
                 counts["skipped"] += 1
                 continue
-            subscribers = self._active_subscribers(target.data["spec"]["id"])
+            subscribers = self.active_subscribers(target.data["spec"]["id"])
             if not subscribers:
                 # A concurrent reactivation has already requeued the flight.
                 with suppress(Conflict):
@@ -918,12 +975,7 @@ class MonitoringService:
                 event_ids.append(_digest(reading.target_id + ":" + token))
                 counts["collected"] += 1
             except Exception as exc:  # noqa: BLE001 - any provider fault becomes a finite code
-                if isinstance(exc, CollectionFailure):
-                    failure = exc
-                else:
-                    # A fault outside the expected vocabulary is a defect worth finding.
-                    log.warning("Unexpected collection error: %s", describe_failure(exc))
-                    failure = CollectionFailure("collection_failed")
+                failure = collection_failure(exc)
                 if probe is None and failure.code in CollectionFailure.REFUSED:
                     note_refusal(self.store, leased["spec"]["id"], failure.code, self._now())
                 current = self.store.get(target.key)
@@ -971,7 +1023,7 @@ class MonitoringService:
             examined += 1
             observation, sequence = event.data["observation"], event.data["sequence"]
             complete = True
-            for monitor in self._active_subscribers(observation["target_id"]):
+            for monitor in self.active_subscribers(observation["target_id"]):
                 data = monitor.data
                 if data["last_sequence"] >= sequence:
                     continue
@@ -1127,11 +1179,15 @@ class MonitoringService:
     def history_page(
         self, tenant: str, monitor_id: str, limit: int = 100, cursor: str | None = None
     ) -> dict:
-        monitor = self._monitor(tenant, monitor_id)
+        monitor = self._monitor(tenant, monitor_id).data
         page = self.store.page(
-            "history:" + monitor.data["target_id"], limit=limit, cursor=cursor, reverse=True
+            "history:" + monitor["target_id"], limit=limit, cursor=cursor, reverse=True
         )
-        return {"items": [d.data for d in page.items], "next_cursor": page.cursor}
+        items = [
+            {**d.data, "lasts_seconds": price_lasts(d.data["source"], monitor["interval_seconds"])}
+            for d in page.items
+        ]
+        return {"items": items, "next_cursor": page.cursor}
 
     def alerts_page(self, tenant: str, limit: int = 100, cursor: str | None = None) -> dict:
         self._tenant(tenant)

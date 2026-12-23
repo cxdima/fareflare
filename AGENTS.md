@@ -8,6 +8,7 @@ covers the contribution process; this file is the short technical map.
 | Path | Contents |
 | --- | --- |
 | `src/fareflare/` | Python application: domain rules, services, API/MCP, collectors, persistence, delivery |
+| `src/fareflare/chrome_extension/` | Chrome extension that checks flights in an admin's browser ([guide](docs/CHROME_EXTENSION.md)); raise `version` in its manifest with each change |
 | `tests/` | Pytest suite with SQLite and Moto DynamoDB; fixtures in `tests/fixtures/` |
 | `web/` | Angular dashboard and public site, with Playwright tests in `web/tests/` |
 | `infra/` | Terraform for the API and worker Lambdas, DynamoDB, scheduling and alarms |
@@ -16,8 +17,9 @@ covers the contribution process; this file is the short technical map.
 | `docs/` | Setup, architecture, operations and verification records |
 
 Key modules: `service.py` (monitoring use cases), `store.py` (SQLite/DynamoDB
-documents), `public_browser.py` and `public_quotes.py` (collection and quote
-validation), `outbox.py` (ordered delivery), `telegram_bot.py` (chat controls),
+documents), `public_browser.py`, `google_pages.py` and `public_quotes.py` (collection
+and quote validation), `connected_chrome.py` (checks in an admin's own Chrome),
+`outbox.py` (ordered delivery), `telegram_bot.py` (chat controls),
 `message_templates.py` and `telegram_templates.py` (message styles), `portal.py`
 (the account application). See [docs/ARCHITECTURE_REVIEW.md](docs/ARCHITECTURE_REVIEW.md).
 

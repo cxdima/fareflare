@@ -47,7 +47,8 @@ flights are reachable from the website, a Telegram bot, a REST API, signed webho
 and MCP, so an AI assistant can work with them too.
 
 - **No Google account and no paid flight-data API.** Fareflare reads the public price
-  of the link you paste, with its own browser.
+  of the link you paste, with its own browser. While Google refuses that browser, an
+  operator can [connect their own Chrome](docs/CHROME_EXTENSION.md).
 - **Recorded, never predicted.** Every price carries the time it was seen, and a check
   that recorded nothing stays a gap instead of being filled in.
 - **Free and open.** The hosted service at [fareflare.dev](https://fareflare.dev) is
@@ -189,6 +190,7 @@ applications can be revoked in **Account settings → Connections**.
 |---|---|---|
 | Decoding a Google Flights link into a flight identity | Link importer | [`links.py`](src/fareflare/links.py) · [`search_links.py`](src/fareflare/search_links.py) |
 | Reading the public price, with retries for Google's error page and browser crashes | Worker Lambda | [`public_browser.py`](src/fareflare/public_browser.py) · [`worker.py`](src/fareflare/worker.py) |
+| Checking flights in an admin's own Chrome while Google refuses the worker | Connected Chrome | [`connected_chrome.py`](src/fareflare/connected_chrome.py) · [`chrome_extension/`](src/fareflare/chrome_extension) |
 | Monitors, observations, rules and the event → outbox chain | Monitoring service | [`service.py`](src/fareflare/service.py) · [`outbox.py`](src/fareflare/outbox.py) |
 | Accounts, sessions, passkeys, two-step codes, resets, API keys | Account service | [`accounts.py`](src/fareflare/accounts.py) · [`passkeys.py`](src/fareflare/passkeys.py) · [`totp.py`](src/fareflare/totp.py) |
 | HTTP API, CSP, cookies, CSRF, the crawlable public pages | Portal | [`portal.py`](src/fareflare/portal.py) · [`site_content.py`](src/fareflare/site_content.py) |
@@ -197,9 +199,9 @@ applications can be revoked in **Account settings → Connections**.
 | The website and workspace | Angular app | [`web/src/app`](web/src/app) |
 | Infrastructure | Terraform | [`infra/`](infra) |
 
-The HTTP server never launches a browser; collection runs only in the worker, under
-a deployment-wide capacity limit that refuses extra targets rather than starting
-unbounded work.
+The HTTP server never launches a browser. Collection runs in the worker, and in a
+connected Chrome while Google refuses the worker, under a deployment-wide capacity limit
+that refuses extra targets rather than starting unbounded work.
 
 ### Repository map
 

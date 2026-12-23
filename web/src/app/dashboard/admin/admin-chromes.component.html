@@ -1,0 +1,92 @@
+<section class="panel" aria-labelledby="chromes-title">
+  <h2 id="chromes-title">Check prices in Chrome</h2>
+  <p class="lead-copy">
+    While Google refuses the service’s own browser, your Chrome can open every watched flight
+    instead, about twice an hour and only while it is running. Google sees those visits as yours.
+  </p>
+  @if (action.error() && !leaving()) {
+    <div class="alert alert-danger" role="alert">{{ action.error() }}</div>
+  }
+  @if (chromes()?.length) {
+    <ul class="chromes" aria-label="Connected Chromes">
+      @for (chrome of chromes(); track chrome.id) {
+        <li>
+          <div>
+            <strong>{{ chrome.name }}</strong>
+            <p class="form-text">
+              @if (chrome.seen_at; as seen) {
+                Last seen {{ format.ago(seen) }}.
+                @if (chrome.priced_at; as priced) {
+                  Last price {{ format.ago(priced) }}.
+                }
+                @if (chrome.problem) {
+                  The last check failed because {{ chrome.problem }}.
+                }
+              } @else {
+                Waiting for its key to be pasted into the extension.
+              }
+            </p>
+            <p class="form-text">
+              Connected by {{ chrome.admin }}. The key ends
+              {{ format.timestamp(chrome.expires_at) }}.
+            </p>
+          </div>
+          <button type="button" class="btn btn-sm btn-quiet-danger" (click)="leaving.set(chrome)">
+            Disconnect<span class="visually-hidden"> {{ chrome.name }}</span>
+          </button>
+        </li>
+      }
+    </ul>
+  }
+  <ol class="steps">
+    <li>
+      In Chrome, open <code>chrome://extensions</code>, turn on Developer mode, choose Load unpacked
+      and pick <code>src/fareflare/chrome_extension</code> in your copy of Fareflare.
+    </li>
+    <li>Create a key here and paste it into the page the extension opens.</li>
+  </ol>
+  @if (key()) {
+    <ff-secret
+      title="Key for the extension"
+      confirmLabel="I’ve pasted it"
+      [value]="key()"
+      (dismissed)="pasted()"
+      >Paste it into the page the extension opened. It will not be shown again.</ff-secret
+    >
+  } @else {
+    <form class="inline-form" (submit)="connect($event)">
+      <div class="flex-grow-1">
+        <label class="form-label" for="chrome-name">Name of this Chrome</label>
+        <input
+          id="chrome-name"
+          class="form-control"
+          [formField]="nameForm.name"
+          placeholder="My Mac"
+        />
+      </div>
+      <button type="submit" class="btn btn-primary" [disabled]="action.busy()">Create key</button>
+    </form>
+  }
+</section>
+@if (leaving(); as chrome) {
+  <ff-dialog title="Disconnect this Chrome?" (closed)="leaving.set(null)">
+    <p>
+      {{ chrome.name }} stops checking prices at once. To connect it again you create a new key.
+    </p>
+    @if (action.error()) {
+      <div class="alert alert-danger" role="alert">{{ action.error() }}</div>
+    }
+    <div class="d-flex justify-content-end flex-wrap gap-2">
+      <button type="button" class="btn btn-outline-primary" (click)="leaving.set(null)">
+        Keep it</button
+      ><button
+        type="button"
+        class="btn btn-danger"
+        [disabled]="action.busy()"
+        (click)="disconnect(chrome)"
+      >
+        Disconnect
+      </button>
+    </div>
+  </ff-dialog>
+}

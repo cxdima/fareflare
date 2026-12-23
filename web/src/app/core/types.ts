@@ -64,6 +64,11 @@ export type Observation = {
   } | null;
   schedule?: SliceTimes[] | null;
 };
+/** A price in a flight's history. */
+export type RecordedPrice = Observation & {
+  /** Seconds until the browser that recorded it was due to replace it. */
+  lasts_seconds: number;
+};
 export type Leg = {
   origin: string;
   destination: string;
@@ -236,6 +241,18 @@ export type AdminGate = {
   expires_at: number | null;
 };
 export type AdminSwitches = { registration_paused: boolean; collection_paused: boolean };
+/** A Chrome that checks prices with the Fareflare extension. */
+export type ConnectedChrome = {
+  id: string;
+  name: string;
+  admin: string;
+  created_at: number;
+  expires_at: number;
+  seen_at: number | null;
+  priced_at: number | null;
+  /** Why its last check failed, as the end of a sentence. */
+  problem: string | null;
+};
 export type AdminUserRow = {
   id: string;
   email: string | null;

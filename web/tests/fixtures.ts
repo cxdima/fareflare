@@ -10,6 +10,7 @@ export const observation = {
   fare_name: 'Economy',
   price_basis: 'total',
   source: 'google_flights',
+  lasts_seconds: 900,
 };
 export const monitor = {
   id: 'a'.repeat(32),
@@ -467,6 +468,18 @@ export async function mockAdmin(
   const calls: { path: string; method: string; body: any; csrf?: string }[] = [];
   let changing = mustChange;
   const switches = { registration_paused: false, collection_paused: false };
+  const chromes = [
+    {
+      id: 'c'.repeat(64),
+      name: 'Studio Mac',
+      admin: 'admin@fareflare.dev',
+      created_at: now - 86400,
+      expires_at: now + 364 * 86400,
+      seen_at: (now - 120) as number | null,
+      priced_at: (now - 1500) as number | null,
+      problem: 'Google asked for a human check' as string | null,
+    },
+  ];
   const alice = {
     id: 'acct_' + 'a'.repeat(32),
     email: 'alice@example.com',
@@ -756,6 +769,19 @@ export async function mockAdmin(
         expired: 3,
       });
     if (path === '/v1/admin/audit') return reply({ items: audit, next_cursor: null });
+    if (path === '/v1/admin/chromes' && method === 'GET') return reply({ items: chromes });
+    if (path === '/v1/admin/chromes' && method === 'POST') {
+      const made = { ...chromes[0], id: 'd'.repeat(64), name: body.name, created_at: now };
+      chromes.unshift({ ...made, seen_at: null, priced_at: null, problem: null });
+      return reply({ id: made.id, key: 'sample-key-for-this-chrome' }, 201);
+    }
+    if (path.startsWith('/v1/admin/chromes/') && method === 'DELETE') {
+      chromes.splice(
+        chromes.findIndex((chrome) => path.endsWith(chrome.id)),
+        1,
+      );
+      return reply({ disconnected: true });
+    }
     if (path === '/v1/admin/switches') {
       Object.assign(switches, body);
       audit.unshift({

@@ -1,4 +1,4 @@
-import type { Observation } from '../core/types';
+import type { RecordedPrice } from '../core/types';
 
 export type StripBar = { x: number; y: number; height: number; kind: 'price' | 'low' | 'gap' };
 
@@ -8,14 +8,16 @@ export const STRIP = { slots: 16, step: 12, bar: 8, height: 44 } as const;
 /**
  * Sorts recorded totals into equal spans of time, newest on the right. A span keeps the
  * lowest total recorded in it; a span with no record stays a gap and is never filled in.
+ * No span is shorter than a price lasts, so only a missed check leaves one empty.
  */
-export function priceStrip(observations: readonly Observation[], interval: number) {
+export function priceStrip(observations: readonly RecordedPrice[]) {
   const items = [...observations].sort((a, b) => a.observed_at - b.observed_at);
   if (!items.length) return null;
   const first = items[0];
   const latest = items[items.length - 1];
   const duration = latest.observed_at - first.observed_at;
-  const span = Math.max(interval, 60, Math.ceil((duration + 1) / STRIP.slots));
+  const lasts = items.map((item) => item.lasts_seconds);
+  const span = Math.max(...lasts, 60, Math.ceil((duration + 1) / STRIP.slots));
   const count = Math.min(STRIP.slots, Math.floor(duration / span) + 1);
   const totals = new Array<number | null>(count).fill(null);
   for (const item of items) {

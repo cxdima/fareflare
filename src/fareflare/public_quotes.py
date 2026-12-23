@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
+from typing import TypedDict
 
 from fareflare.contracts import CURRENCIES, CollectionFailure, QuoteEvidence, Reading, SliceTimes
 from fareflare.limits import FLIGHTS, WITH_BASIC, WITHOUT_BASIC
@@ -20,17 +21,23 @@ from fareflare.refusals import LinkRefused
 QuoteUnavailable = CollectionFailure
 
 
+class BookingOption(TypedDict):
+    label: str  # What the button sells, for screen readers.
+    button: str  # What the button says.
+
+
 @dataclass(frozen=True)
 class PageEvidence:
+    """What a page shows. One that is not a flight's needs no more than its address."""
+
     url: str
-    body: str
-    summary_prices: list[str]
-    matching_options: list[str]
-    selected_text: str
-    flight_numbers: list[str]
-    departure_dates: list[str]
-    # Every booking option shown: the ``label`` of its button, and what the ``button`` says.
-    offers: list[dict] = field(default_factory=list)
+    body: str = ""
+    summary_prices: list[str] = field(default_factory=list)
+    matching_options: list[str] = field(default_factory=list)
+    selected_text: str = ""
+    flight_numbers: list[str] = field(default_factory=list)
+    departure_dates: list[str] = field(default_factory=list)
+    offers: list[BookingOption] = field(default_factory=list)  # Every booking option shown.
 
 
 def collection_refusal(target: dict) -> str | None:
@@ -120,14 +127,21 @@ def _money(label: str, currency: str) -> int:
 _OFFER = re.compile(
     r"Continue to book with (?:.+, (?P<fare>.+)|.+) for (?P<price>.+?)(?: \(Equivalent to .+\))?"
 )
+# A real label takes about a hundred characters. Matching a very long one could take seconds.
+_OFFER_LENGTH = 500
+# Fares are named in plain words, such as "Basic Economy". The name is shown in alerts, so
+# one that could hold a link or a phone number is left out.
+_FARE_NAME = re.compile(r"(?:[^\W\d_]|[ &+'’()-]){1,120}")
 
 
 def _offer(label: str, currency: str) -> tuple[int, str | None]:
     """A booking option's price, and its fare when the seller names one."""
-    offer = _OFFER.fullmatch(_normal(label))
-    if not offer or len(offer["fare"] or "") > 120:
+    label = _normal(label)
+    offer = _OFFER.fullmatch(label) if len(label) <= _OFFER_LENGTH else None
+    if not offer:
         raise QuoteUnavailable("unrecognized_fare")
-    return _money(offer["price"], currency), offer["fare"]
+    fare = offer["fare"]
+    return _money(offer["price"], currency), fare if _FARE_NAME.fullmatch(fare or "") else None
 
 
 def _lowest_offer(page: PageEvidence, currency: str, without_basic: bool) -> tuple[int, str | None]:
