@@ -491,9 +491,9 @@ Public browser timeout phase=evidence waiting=price_disagreement
 
 | `waiting` | The page |
 | --- | --- |
-| `price_disagreement` | shows a total that is not the price of the offer it should belong to |
+| `price_disagreement` | shows two prices that should be equal: the total and its offer or, on a route search, the result and its booking page |
 | `ambiguous_fare` | has no labelled total or no offer with a price, does not single out the offer that matches, or counts a Basic fare that the link leaves out |
-| `incomplete_trip_context` | does not state the link's trip, travelers, taxes or currency, or shows the other choice about Basic fares |
+| `incomplete_trip_context` | does not state the link's trip, travelers, taxes or currency, or shows the other choice about Basic fares; on a route search, also results that are not all listed, not sorted by price or not limited to nonstop |
 | `flight_identity_mismatch`, `unrecognized_price` | lists a result that does not read as this route, day and currency (route searches) |
 | `flight_numbers` | never opened the flight's details |
 | `page` | never showed what this phase waits for |
@@ -567,9 +567,10 @@ connection had met the home page too, so neither the browser's age nor the worke
 network explains it. An unrelated open-source Google Flights client has
 [failed its daily live test](https://github.com/punitarani/fli/issues/291) since the
 same day. Sharing one check every 15 minutes across the service, from December 19, did
-not bring prices back. Google's [robots.txt](https://www.google.com/robots.txt) also
-asks automated clients not to load `/travel/flights/booking` or
-`/travel/flights/search`. Fareflare does not answer human checks or disguise its
+not bring prices back. Some refusals, also since that day, arrive as a blank page and are
+logged as a `timeout` with `page=none chars=0`. Google's
+[robots.txt](https://www.google.com/robots.txt) also asks automated clients not to load
+`/travel/flights/booking` or `/travel/flights/search`. Fareflare does not answer human checks or disguise its
 browser, so no setting here ends such a refusal: dependable prices need Google to
 accept these checks again, or another source of fares.
 
