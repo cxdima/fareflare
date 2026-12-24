@@ -42,14 +42,14 @@ def pricing(clock, monitor, seconds):
 
 
 @pytest.mark.parametrize("seconds", [3, 9, 40])
-def test_a_flight_is_checked_every_five_minutes_however_long_a_check_takes(
+def test_a_flight_is_checked_every_six_minutes_however_long_a_check_takes(
     service, flight_url, clock, seconds
 ):
-    monitor = service.create_monitor("alice", flight_url, "five-minutes")
+    monitor = service.create_monitor("alice", flight_url, "six-minutes")
     every = CHECK_INTERVAL_SECONDS // PERIOD
     checked = scheduled_runs(service, clock, pricing(clock, monitor, seconds), 6 * every + 1)
     assert checked == [0, every, 2 * every, 3 * every, 4 * every, 5 * every, 6 * every]
-    assert every == 5
+    assert every == 6
 
 
 def test_a_longer_interval_is_kept_the_same_way(service, flight_url, clock):
@@ -89,10 +89,11 @@ def test_a_check_whose_worker_stopped_is_tried_again_fifteen_minutes_later_to_th
     with pytest.raises(SystemExit):
         Worker(service, dying).tick(max_targets=5, period_seconds=PERIOD)
     again = RETRY_SECONDS // PERIOD
-    checked = scheduled_runs(service, clock, pricing(clock, monitor, 9), again + 6)
+    every = CHECK_INTERVAL_SECONDS // PERIOD
+    checked = scheduled_runs(service, clock, pricing(clock, monitor, 9), again + every + 1)
     # The run that stopped was run 0; the next one to check the flight is run 15, and
-    # from there the flight is back on its five minutes.
-    assert checked == [again, again + 5]
+    # from there the flight is back on its six minutes.
+    assert checked == [again, again + every]
     assert (
         first + again * PERIOD
         <= service.get_monitor("alice", monitor["id"])["latest"]["observed_at"]

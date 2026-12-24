@@ -10,7 +10,7 @@ Notable changes to Fareflare. The format follows
 
 - **Prices from Skiplagged's search.** Nonstop one-way flights in US dollars are priced
   by the free search that [Skiplagged offers to programs](https://skiplagged.github.io/mcp/),
-  every 5 minutes and without a browser. They keep getting prices while Google refuses
+  every 6 minutes and without a browser. They keep getting prices while Google refuses
   automated browsers, as it has done since December 16, 2026. Google Flights prices the
   rest: round trips, route searches, and flights Skiplagged does not list, such as
   Southwest's. The admin panel names the source of each flight, and
@@ -52,9 +52,12 @@ Notable changes to Fareflare. The format follows
 
 ### Changed
 
-- **The shortest check interval is 5 minutes**, and the default. A flight priced on Google
-  Flights is checked no more often than every ten minutes, which the dashboard says where the
-  interval is chosen. A monitor's `interval_seconds` is the one that applies to it.
+- **The shortest check interval is 6 minutes**, and the default: as often as Skiplagged's
+  search has new prices. A flight priced on Google Flights is checked no more often than
+  every ten minutes, which the dashboard says where the interval is chosen. A monitor's
+  `interval_seconds` is the one that applies to it.
+- **The worker runs every minute unless Terraform says otherwise** (`worker_schedule_minutes`
+  was 5), so that flights keep the shortest interval.
 - **The Detailed message style ends with the time of the price** (`Price from …`) in place
   of the time of the check (`Checked …`).
 - **A flight has one identity and one address however its link was found.** For chosen
@@ -73,6 +76,11 @@ Notable changes to Fareflare. The format follows
 
 ### Fixed
 
+- **Flights priced by Skiplagged no longer keep an old price.** Skiplagged gives one answer
+  for a route and day again until nobody has asked for five minutes. Flights checked every
+  5 minutes, or a minute apart on the same route and day, could therefore get one price for
+  hours. They are now checked every 6 minutes, all those of a route and day together, and a
+  search that fails counts for all of them.
 - **Flights are priced when no Basic fare is left out.** Google marks the cheapest
   match only beside fares a search leaves out. Fareflare always waited for that mark, so
   a flight stopped getting prices whenever its airline had no Basic fare on sale, and
@@ -138,10 +146,13 @@ Notable changes to Fareflare. The format follows
 ### Upgrade notes
 
 - Flights added before this release keep the interval they were created with (10 minutes
-  unless another was chosen). To check them every 5 minutes, run
-  `python -m fareflare.admin_cli --table <name> change-interval 600 300 --as <admin> --reason "<why>"`.
-  Run it with `300 600` before rolling back to an earlier release, which would open Google
-  Flights for them every 5 minutes.
+  unless another was chosen). To check them every 6 minutes, run
+  `python -m fareflare.admin_cli --table <name> change-interval 600 360 --as <admin> --reason "<why>"`.
+  Run it with `360 600` before rolling back to an earlier release, which would open Google
+  Flights for them every 6 minutes. If you ran the code of December 24, 2026, whose shortest
+  interval was 5 minutes, run it with `300 360` first.
+- An installation that sets `FAREFLARE_MIN_INTERVAL` to less than 360 does not start: raise
+  it or leave it out.
 - The worker needs outbound HTTPS to `mcp.skiplagged.com`. Read
   [what its prices are and whose terms apply](docs/OPERATIONS.md#price-sources) before
   running it.

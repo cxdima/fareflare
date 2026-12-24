@@ -98,11 +98,11 @@ test('the home page states the schedule of the installation it belongs to', asyn
   const answer = page.locator('details', { hasText: 'Will I catch every price change?' });
   const note = page.locator('.honest-note');
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Checks start at 5-minute' })).toBeVisible();
-  await expect(note).toContainText('Checks start at 5-minute intervals. Prices can change');
+  await expect(page.getByRole('heading', { name: 'Checks start at 6-minute' })).toBeVisible();
+  await expect(note).toContainText('Checks start at 6-minute intervals. Prices can change');
   await answer.locator('summary').click();
   await expect(answer).toContainText(
-    'No. Checks start at 5-minute intervals, and a fare can change between them. Flights priced only on Google Flights are checked at most every 10 minutes. A check can also',
+    'No. Checks start at 6-minute intervals, and a fare can change between them. Flights priced only on Google Flights are checked at most every 10 minutes. A check can also',
   );
 
   let sources: unknown = ['Skiplagged', 'Google Flights'].map((name) => ({

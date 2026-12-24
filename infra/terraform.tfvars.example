@@ -13,7 +13,7 @@ search_enabled           = false
 schedule_enabled         = false
 product_delivery_enabled = false
 worker_max_targets       = 1
-worker_schedule_minutes  = 5
+worker_schedule_minutes  = 1
 
 # Route 53 custom domain (optional for self-hosting)
 domain_name = "fareflare.dev"

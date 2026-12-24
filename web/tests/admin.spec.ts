@@ -202,7 +202,7 @@ test('flights, activity and the switches', async ({ page }) => {
     'Office laptop',
   );
   await expect(activity).toContainText(
-    '3 flights from every 10 to every 5 minutes · “Faster source”',
+    '3 flights from every 10 to every 6 minutes · “Faster source”',
   );
   expect(await axe(page)).toEqual([]);
 

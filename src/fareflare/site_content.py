@@ -421,7 +421,7 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                     "Connections you choose",
                     (
                         "Connecting Telegram associates your private Telegram chat with your Fareflare account so you can manage flights and receive alerts. Button actions and pending confirmations expire after 15 minutes. Command replies may be retained for up to two days to retry failed delivery; storage cleanup can occur later. Registering a webhook stores its endpoint and delivery configuration, including a signing secret needed to sign events.",
-                        "Fareflare uses AWS for hosting and storage, and Amazon SES to send account email. Skiplagged is asked for a flight’s public price with its airports, date, airline, number of travelers and currency, and Google Flights is opened with what your link says about the trip. Neither is told anything about you or your account. Telegram is contacted if you connect the bot. A configured webhook receives the events you route to it. Fareflare does not require your Google account credentials.",
+                        "Fareflare uses AWS for hosting and storage, and Amazon SES to send account email. Skiplagged is asked for a flight’s public price with its airports, date, number of travelers and currency, and Google Flights is opened with what your link says about the trip. Neither is told anything about you or your account. Telegram is contacted if you connect the bot. A configured webhook receives the events you route to it. Fareflare does not require your Google account credentials.",
                     ),
                 ),
                 Section(

@@ -2,10 +2,10 @@
 
 Skiplagged publishes its search as an MCP server (https://skiplagged.github.io/mcp/):
 free, without an account or a key, and with a limit on the searches a minute and an
-hour. One search lists an airline's nonstop flights between two airports on one day,
-each with its total for the travelers asked about. It answers a new search in about
-seven seconds. One it has made lately, sometimes an hour before, can be answered at once
-with the prices it read then, so each price is recorded with the time it was read.
+hour. One search lists the nonstop flights between two airports on one day, each with
+its total for the travelers asked about. It answers a new search in about seven seconds,
+and one it still has the answer to at once, with the prices it read then
+(``sources.SKIPLAGGED`` says how long). Each price is recorded with the time it was read.
 
 A price is the flight's cheapest economy ticket. That is a Basic fare when one is on
 sale, and the answer does not say so: a link that leaves Basic fares out gets a note.
@@ -28,7 +28,7 @@ import httpx
 
 from fareflare.contracts import CURRENCIES, MAY_BE_BASIC, CollectionFailure, Reading, SliceTimes
 from fareflare.links import excludes_basic, parse_token
-from fareflare.sources import SKIPLAGGED, searchable
+from fareflare.sources import SKIPLAGGED, Search, search_of, searchable
 
 log = logging.getLogger(__name__)
 URL = "https://mcp.skiplagged.com/mcp"
@@ -36,7 +36,8 @@ _PROTOCOL = "2025-06-18"
 _CLIENT = {"name": "flight-price-monitor", "version": "1"}
 # Everything one search may take, and with the first of a run its greeting.
 SEARCH_SECONDS = 15
-# A hundred flights, the most one answer holds, take about 150 kB.
+# A hundred flights, the most one answer holds, take about 150 kB. Few routes have as many
+# in a day; of one that has more, the cheapest are listed.
 _LONGEST_ANSWER = 2_000_000
 _MOST_FLIGHTS = 100
 # How long to wait when the limit is reached: what Skiplagged asks for, within reason.
@@ -75,7 +76,8 @@ class SkiplaggedFares:
 
     @contextmanager
     def batch(self) -> Iterator[_Searches]:
-        """One run's checks. Flights that one search answers for share it."""
+        """One run's checks. No search is made twice: flights with the same one share its
+        answer, or its failure."""
         # Not an asyncio.Runner: closing one waits for a name lookup that hangs, long after
         # the search that needed it was given up.
         loop = asyncio.new_event_loop()
@@ -103,21 +105,31 @@ class _Searches:
         self._client, self._loop, self._clock = client, loop, clock
         self._headers: dict[str, str] = {}
         self._greeted = False
-        self._answers: dict[str, list[dict]] = {}
+        self._answers: dict[Search, list[dict] | CollectionFailure] = {}
 
     def collect(self, target: dict) -> Reading:
         if not searchable(target):
             raise CollectionFailure(CollectionFailure.UNREADABLE)
-        leg = target["segments"][0]["legs"][0]
-        search = {
-            "origin": leg["origin"],
-            "destination": leg["destination"],
-            "departureDate": leg["date"],
-            "preferredAirlines": [leg["airline"]],
+        search = search_of(target)
+        if search not in self._answers:
+            try:
+                self._answers[search] = self._loop.run_until_complete(self._search(search))
+            except CollectionFailure as failure:
+                self._answers[search] = failure
+        answer = self._answers[search]
+        if isinstance(answer, CollectionFailure):
+            raise answer
+        return _reading(target, answer, int(self._clock()))
+
+    async def _search(self, search: Search) -> list[dict]:
+        arguments = {
+            "origin": search.origin,
+            "destination": search.destination,
+            "departureDate": search.date,
             "maxStops": "none",
             "fareClass": "economy",
-            "adults": target["adults"],
-            "currency": target["currency"],
+            "adults": search.adults,
+            "currency": search.currency,
             # Tickets sold for the whole trip, not ones where a traveler leaves early or
             # changes between airlines that do not know of each other.
             "includeStandard": True,
@@ -126,19 +138,13 @@ class _Searches:
             "sort": "price",
             "limit": _MOST_FLIGHTS,
         }
-        key = json.dumps(search, sort_keys=True)
-        if key not in self._answers:
-            self._answers[key] = self._loop.run_until_complete(self._search(search))
-        return _reading(target, self._answers[key], int(self._clock()))
-
-    async def _search(self, search: dict) -> list[dict]:
         try:
             # The client's own limit is for each step, and an answer can take any number
             # of them: headers or a body that arrive a byte at a time.
             async with asyncio.timeout(SEARCH_SECONDS):
                 if not self._greeted:
                     await self._greet()
-                call = {"name": "sk_flights_search", "arguments": search}
+                call = {"name": "sk_flights_search", "arguments": arguments}
                 result = await self._ask("tools/call", call)
         except TimeoutError:
             raise _failed("timeout", "no_answer") from None

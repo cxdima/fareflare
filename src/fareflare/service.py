@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 
 from fareflare.collection_limits import CHALLENGE_PAUSE_SECONDS as CHALLENGE_PAUSE_SECONDS
 from fareflare.collection_limits import (
@@ -50,8 +51,10 @@ from fareflare.sources import (
     ASK_AGAIN_SECONDS,
     GOOGLE,
     SKIPLAGGED,
+    Search,
     Source,
     left_to_google,
+    search_of,
     source_of,
     takes,
 )
@@ -921,13 +924,18 @@ class MonitoringService:
         ``takes`` are checked. Without a source it prices every flight, as Google's
         browser would.
 
+        One search at Skiplagged prices every flight that has it, so there ``limit`` is for
+        searches, and what comes of one goes for all its flights, those included that come
+        due before the next one. Each on its own, minutes apart, they would keep one old
+        answer alive between them.
+
         Every time this run sets is counted from its own start: a flight's next check,
         and the retry of a check that fails or is never settled. A flight checked by
         one run therefore comes due exactly when a later run starts, however long its
         check took.
 
-        Scheduled runs do not start at the same second each time. A worker passes half
-        the time between its runs as ``early_seconds``, and a run then takes every
+        Scheduled runs do not start at the same second each time. A worker passes up to
+        half the time between its runs as ``early_seconds``, and a run then takes every
         flight due within that time, so each check goes to the run nearest its time.
         Without it a check always waits for the first run after its time, and every
         interval is one run longer than asked.
@@ -953,6 +961,15 @@ class MonitoringService:
 
         def own(flight: Document) -> bool:
             return source is None or source_of(flight.data) == source
+
+        # The searches this run has made, and until when a flight with one of them is due
+        # to be checked with it: up to the next one.
+        searched: set[Search] = set()
+        shared_until = started + asked.interval_seconds - 1
+        # The source has turned this run away, or does not answer: it is not asked again.
+        over = False
+        # Whether the flights whose search met the limit let the others go first.
+        gives_way = False
 
         held = collection_limit(self.store, asked)
         probing = outage(held, started)
@@ -982,15 +999,26 @@ class MonitoringService:
         else:
             # Re-querying the head after each collection can return the same
             # stale GSI row and starve other due targets.
-            candidates = ((flight.key, None) for flight in self._due(due_by, limit, mine))
+            due = (
+                self._by_search(due_by, shared_until, limit, mine)
+                if source == SKIPLAGGED
+                else self._due(due_by, limit, mine)
+            )
+            candidates = ((flight.key, None) for flight in due)
         for key, remaining in candidates:
-            if should_continue is not None and not should_continue():
-                break
             target = self.store.get(key)
+            # What came of its search is known: its check takes no time to speak of.
+            known = (
+                source == SKIPLAGGED
+                and target is not None
+                and search_of(target.data["spec"]) in searched
+            )
+            if not known and (over or (should_continue is not None and not should_continue())):
+                break
             if (
                 target is None
                 or target.partition != COLLECTING
-                or target.due > due_by
+                or target.due > (shared_until if known else due_by)
                 or target.data.get("lease_until", 0) > self._now()
                 or not mine(target)
             ):
@@ -1049,6 +1077,8 @@ class MonitoringService:
             except Conflict:
                 counts["skipped"] += 1
                 continue
+            if source == SKIPLAGGED:
+                searched.add(search_of(leased["spec"]))
             try:
                 if probe and isinstance(provider, ProbeProvider):
                     reading = provider.collect_probe(leased["spec"])
@@ -1072,14 +1102,17 @@ class MonitoringService:
                     note_refusal(self.store, leased["spec"]["id"], failure.code, self._now())
                 again_at = retry_at
                 if failure.wait_seconds:
-                    pause(self.store, asked, self._now() + failure.wait_seconds)
-                    # A limit is not about the flight that met it, which keeps its place: due
-                    # again with the ones priced before it, it could meet the limit every
-                    # time. If it does so twice in a row, its own search may be what brings
-                    # the limit, and chance decides whether the others go first. Any fixed
-                    # order can fall into step with a limit and leave a flight out for good.
-                    met_before = target.data.get("last_error") == failure.code
-                    again_at = random.choice((target.due, retry_at)) if met_before else target.due
+                    if not known:
+                        pause(self.store, asked, self._now() + failure.wait_seconds)
+                        # A limit is not about the flights that met it, which keep their
+                        # place: due again with the ones priced before them, they could meet
+                        # the limit every time. If they do so twice in a row, their own search
+                        # may be what brings the limit, and chance decides whether the others
+                        # go first. Any fixed order can fall into step with a limit and leave
+                        # a flight out for good.
+                        met_before = target.data.get("last_error") == failure.code
+                        gives_way = met_before and random.choice((False, True))
+                    again_at = retry_at if gives_way else target.due
                 current = self.store.get(target.key)
                 passed_on = source == SKIPLAGGED and left_to_google(target.data, failure)
                 if current and current.data.get("lease_token") == token:
@@ -1095,10 +1128,9 @@ class MonitoringService:
                 else:
                     counts["failed"] += 1
                     codes[failure.code] = codes.get(failure.code, 0) + 1
-                if failure.code in asked.ends_run:
-                    # The source has just turned this worker away, or does not answer: due
-                    # flights wait for the next run instead of asking it again straight away.
-                    break
+                # The source has just turned this worker away, or does not answer: due
+                # flights wait for the next run instead of asking it again straight away.
+                over = over or failure.code in asked.ends_run
             else:
                 if counts["collected"] == 1:
                     price_recorded(self.store, held, probe)
@@ -1134,6 +1166,20 @@ class MonitoringService:
             cursor = page.cursor
             if cursor is None:
                 return
+
+    def _by_search(
+        self, due_by: int, shared_until: int, limit: int, mine: Callable[[Document], bool]
+    ) -> Iterator[Document]:
+        """Skiplagged's flights for up to ``limit`` searches: the due ones, oldest first,
+        each with the others that have its search and are due by ``shared_until``."""
+        if next(self._due(due_by, limit, mine), None) is None:
+            return  # Most runs. The flights that are not due need no reading then.
+        searches: dict[Search, list[Document]] = {}
+        for flight in self._due(shared_until, 1000, mine):
+            searches.setdefault(search_of(flight.data["spec"]), []).append(flight)
+        due = (flights for flights in searches.values() if flights[0].due <= due_by)
+        for flights in islice(due, limit):
+            yield from flights
 
     def process_events(self, limit: int = 100) -> int:
         return self.process_event_batch(limit).processed

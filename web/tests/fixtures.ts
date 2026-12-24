@@ -163,7 +163,7 @@ export const messagePreview = {
 
 /** Sample words: the server writes the real ones, once for every page. */
 export const priceSources = [
-  { name: 'Skiplagged', flights: 'sample one-way flights', min_interval_seconds: 300 },
+  { name: 'Skiplagged', flights: 'sample one-way flights', min_interval_seconds: 360 },
   { name: 'Google Flights', flights: 'sample round trips', min_interval_seconds: 600 },
 ];
 
@@ -555,7 +555,7 @@ export async function mockAdmin(
       admin: 'admin@fareflare.dev',
       target_id: null,
       target: null,
-      detail: { interval_seconds: [600, 300], monitors: 3, reason: 'Faster source' },
+      detail: { interval_seconds: [600, 360], monitors: 3, reason: 'Faster source' },
     },
     {
       at: now - 9600,

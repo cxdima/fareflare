@@ -553,7 +553,7 @@ test('an interval that not every flight can keep says so while it is chosen', as
         product_name: 'Fareflare',
         billing_enabled: false,
         registration_mode: 'open',
-        limits: { monitors: 3, min_interval_seconds: 300 },
+        limits: { monitors: 3, min_interval_seconds: 360 },
         sources: priceSources,
       },
     }),
@@ -565,7 +565,7 @@ test('an interval that not every flight can keep says so while it is chosen', as
     'Flights priced on Google Flights are checked no more often than every 10 minutes: sample round trips.';
   const note = page.getByText(words, { exact: true });
   const interval = page.getByLabel('Check interval');
-  await expect(interval).toHaveValue('300');
+  await expect(interval).toHaveValue('360');
   await expect(note).toBeVisible();
   await expect(interval).toHaveAccessibleDescription(words);
   await expect(page.getByText(/priced on Skiplagged/)).toHaveCount(0);

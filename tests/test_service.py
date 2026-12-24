@@ -23,20 +23,20 @@ def observe(service, monitor, clock, amount=50000, run="first"):
     )
 
 
-def test_a_flight_is_checked_every_five_minutes_unless_its_request_says_otherwise(
+def test_a_flight_is_checked_every_six_minutes_unless_its_request_says_otherwise(
     service, flight_url, clock
 ):
     monitor = service.create_monitor("alice", flight_url, "default-interval")
-    assert monitor["interval_seconds"] == service.default_interval_seconds == 300
+    assert monitor["interval_seconds"] == service.default_interval_seconds == 360
     provider = Mock()
     provider.collect.side_effect = lambda target: Reading(
         monitor["target_id"], 30000, "USD", clock[0], "test-fixture"
     )
     assert service.collect_due(provider)["collected"] == 1
     target = service.store.get("target:" + monitor["target_id"])
-    assert target.due == clock[0] + 300
-    # Not checked again a second early, and checked when the five minutes are up.
-    clock[0] += 299
+    assert target.due == clock[0] + 360
+    # Not checked again a second early, and checked when the six minutes are up.
+    clock[0] += 359
     assert service.collect_due(provider) == {"collected": 0, "failed": 0, "skipped": 0}
     clock[0] += 1
     assert service.collect_due(provider)["collected"] == 1
@@ -128,13 +128,13 @@ def test_every_monitor_with_an_interval_is_found_however_its_flight_is_doing(
     service.store.commit([target.update(target.data, partition=partition)])
     found = service.monitors_checked_every(600)
     assert sorted(found) == sorted([ten["id"], paused["id"]])
-    assert all(service.change_interval(monitor, 600, 300) for monitor in found)
+    assert all(service.change_interval(monitor, 600, 360) for monitor in found)
     # The next check stays when it is.
     assert service.store.get(target.key).due == target.due
     assert service.monitors_checked_every(600) == []
     # One that has another interval by now is left as it is.
     assert not service.change_interval(ten["id"], 600, 1800)
-    assert service.get_monitor("alice", ten["id"])["interval_seconds"] == 300
+    assert service.get_monitor("alice", ten["id"])["interval_seconds"] == 360
 
 
 def test_changing_an_interval_keeps_what_happens_to_a_monitor_meanwhile(service, flight_url):
@@ -148,9 +148,9 @@ def test_changing_an_interval_keeps_what_happens_to_a_monitor_meanwhile(service,
         commit(documents)
 
     service.store.commit = race
-    assert service.change_interval(monitor["id"], 600, 300)
+    assert service.change_interval(monitor["id"], 600, 360)
     view = service.get_monitor("alice", monitor["id"])
-    assert (view["status"], view["interval_seconds"]) == ("paused", 300)
+    assert (view["status"], view["interval_seconds"]) == ("paused", 360)
 
 
 def test_atomic_observation_and_durable_delivery_retry(service, flight_url, clock):

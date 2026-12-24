@@ -104,8 +104,8 @@ expect(
     config,
 )
 expect(
-    "config: the shortest check interval is five minutes",
-    config["limits"]["min_interval_seconds"] == 300,
+    "config: the shortest check interval is six minutes",
+    config["limits"]["min_interval_seconds"] == 360,
     config.get("limits"),
 )
 expect(
@@ -123,8 +123,8 @@ expect(
 status, _, content, _ = call("GET", "/site-content.json")
 guides = json.dumps(content) if status == 200 else ""
 expect(
-    "guides state the five-minute interval and the fixed 15-minute retry",
-    "interval of 5 minutes" in guides
+    "guides state the six-minute interval and the fixed 15-minute retry",
+    "interval of 6 minutes" in guides
     and "tried again 15 minutes later" in guides
     and "backoff" not in guides,
     status,

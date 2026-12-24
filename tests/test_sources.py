@@ -3,6 +3,7 @@
 import inspect
 import json
 import random
+from copy import deepcopy
 from itertools import pairwise
 from pathlib import Path
 from unittest.mock import Mock
@@ -21,13 +22,22 @@ from fareflare.contracts import (
 from fareflare.health import record_run, status_report
 from fareflare.links import import_link
 from fareflare.skiplagged import SEARCH_SECONDS, SkiplaggedFares
-from fareflare.sources import ASK_AGAIN_AT, ASK_AGAIN_SECONDS, GOOGLE, SKIPLAGGED, source_of
+from fareflare.sources import (
+    ASK_AGAIN_AT,
+    ASK_AGAIN_SECONDS,
+    GOOGLE,
+    SKIPLAGGED,
+    search_of,
+    source_of,
+)
 from fareflare.worker import BROWSER_SECONDS, FARE_SECONDS, Worker
 from tests.test_links import change_token
-from tests.test_skiplagged import Search, flight, link, without_basic
+from tests.test_skiplagged import Search, flight, link, replied, without_basic
 
 ONE_WAY, IN_YEN, RETURN = link(), link(currency="JPY"), link(back=True)
 ROUTE = json.loads((Path(__file__).parent / "fixtures/search_nonstop_oneway_usd.json").read_text())
+DAYS = [f"2027-03-{day}" for day in range(14, 28)]
+SEARCHES = [link(day=day) for day in DAYS]  # No two of these flights share a search.
 NOT_LISTED = CollectionFailure(CollectionFailure.NOT_LISTED)
 
 
@@ -137,17 +147,17 @@ def test_one_run_asks_each_source_for_its_own_flights(service, run, fares, brows
 
 
 def test_google_is_asked_less_often_than_skiplagged(service, run, fares, browser):
-    plain = service.create_monitor("alice", ONE_WAY, "one-way-trip", interval_seconds=300)
-    yen = service.create_monitor("alice", IN_YEN, "priced-in-yen", interval_seconds=300)
-    slow = service.create_monitor("alice", link("1565"), "slower-flight", interval_seconds=1800)
+    plain = service.create_monitor("alice", ONE_WAY, "one-way-trip")
+    yen = service.create_monitor("alice", IN_YEN, "priced-in-yen")
+    slow = service.create_monitor("alice", SEARCHES[1], "slower-flight", interval_seconds=1800)
     for _ in range(31):
         run(after=60)
-    assert fares.asked.count(plain["target_id"]) == 7 and fares.asked.count(slow["target_id"]) == 2
+    assert fares.asked.count(plain["target_id"]) == 6 and fares.asked.count(slow["target_id"]) == 2
     assert browser.asked == [yen["target_id"]] * 4
     # Everyone is told how often the flight is really checked.
     views = {item["id"]: item for item in service.current_monitors("alice")}
     assert [views[item["id"]]["interval_seconds"] for item in (plain, yen, slow)] == [
-        300,
+        360,
         600,
         1800,
     ]
@@ -174,7 +184,7 @@ def test_google_prices_a_flight_skiplagged_does_not_list_in_the_same_run(
     service, clock, run, fares, browser
 ):
     service.set_preferences("alice", diagnostics=True)
-    monitor = service.create_monitor("alice", ONE_WAY, "one-way-trip", interval_seconds=300)
+    monitor = service.create_monitor("alice", ONE_WAY, "one-way-trip")
     fares.amount = NOT_LISTED
     result = run()
     # Nothing failed: the flight was checked where it is listed.
@@ -263,7 +273,7 @@ def test_a_limit_reached_holds_every_flight_of_that_source_and_no_other(
     service, clock, run, fares, browser
 ):
     first = service.create_monitor("alice", ONE_WAY, "one-way-trip")
-    second = service.create_monitor("bob", link("1565"), "another-flight")
+    second = service.create_monitor("bob", SEARCHES[1], "another-flight")
     yen = service.create_monitor("alice", IN_YEN, "priced-in-yen")
     fares.amount = limited(900)
     result = run()
@@ -295,7 +305,7 @@ def chance():
     ("flights", "requests", "seconds", "wait", "longest"),
     [
         # A limit that asks to wait until there is room again.
-        (6, 4, 60, None, 5),
+        (6, 4, 60, None, 6),
         (8, 6, 130, None, 7),
         # One that lasts longer than the wait it asks for.
         (14, 10, 130, 5, 30),
@@ -306,7 +316,7 @@ def test_every_flight_has_its_turn_under_a_tight_limit(
     service, clock, run, fares, flights, requests, seconds, wait, longest
 ):
     watched = [
-        service.create_monitor("alice", link(str(500 + number)), f"one-way-{number}")
+        service.create_monitor("alice", SEARCHES[number], f"one-way-{number}")
         for number in range(flights)
     ]
     answer, sent, opened = fares.collect, [], []
@@ -330,18 +340,36 @@ def test_every_flight_has_its_turn_under_a_tight_limit(
     assert max(waits) <= longest * 60
 
 
+def test_chance_has_a_say_only_when_a_search_meets_the_limit_twice(
+    service, clock, run, fares, monkeypatch
+):
+    monkeypatch.setattr(random, "choice", lambda options: options[-1])  # Always gives way.
+    monitor = service.create_monitor("alice", ONE_WAY, "one-way-trip")
+    place = target_of(service, monitor).due
+    fares.amount = limited(60)
+    run(after=10)
+    assert target_of(service, monitor).due == place
+    run(after=60)
+    assert target_of(service, monitor).due == clock[0] + CHECK_INTERVAL_SECONDS
+
+
+@pytest.mark.parametrize("shared", [1, 12])
 @pytest.mark.usefixtures("chance")
 def test_a_search_that_always_meets_the_limit_does_not_hold_up_the_others(
-    service, run, fares, browser
+    service, run, fares, browser, shared
 ):
-    odd, *others = [
-        service.create_monitor("alice", link(str(500 + number)), f"one-way-{number}")
-        for number in range(6)
+    odd = [
+        service.create_monitor("alice", link(str(500 + number)), f"odd-flight-{number}")
+        for number in range(shared)
+    ]
+    others = [
+        service.create_monitor("alice", SEARCHES[number], f"one-way-{number}")
+        for number in range(1, 6)
     ]
     answer = fares.collect
 
     def collect(target):
-        if target["id"] == odd["target_id"]:
+        if target["id"] in {item["target_id"] for item in odd}:
             raise limited(60)
         return answer(target)
 
@@ -349,7 +377,9 @@ def test_a_search_that_always_meets_the_limit_does_not_hold_up_the_others(
     for _ in range(61):
         run(after=60)
     assert min(fares.asked.count(item["target_id"]) for item in others) >= 9
-    assert target_of(service, odd).data["failures"] >= 18 and browser.asked == []
+    # Its flights keep in step, however many there are.
+    (failures,) = {target_of(service, item).data["failures"] for item in odd}
+    assert failures >= 15 and browser.asked == []
 
 
 def test_google_turning_checks_away_does_not_hold_the_other_flights(
@@ -364,8 +394,9 @@ def test_google_turning_checks_away_does_not_hold_the_other_flights(
         result = run(after=60)
         prices += result["collected"]
     assert collection_limit(service.store, GOOGLE).data["outage"]
-    assert prices == len(fares.asked) == 13
-    assert service.get_monitor("alice", plain["id"])["next_check_at"] <= clock[0] + 300
+    assert prices == len(fares.asked) == 11
+    next_check = service.get_monitor("alice", plain["id"])["next_check_at"]
+    assert next_check <= clock[0] + CHECK_INTERVAL_SECONDS
 
 
 def test_a_source_without_flights_of_its_own_makes_none_wait(service, clock, run, fares):
@@ -439,7 +470,7 @@ def test_searches_leave_a_run_the_time_a_browser_needs(service, clock, fares, br
         elapsed.__setitem__(0, elapsed[0] + 7) or Prices(clock, "skiplagged", 100).collect(target)
     )
     for number in range(6):
-        service.create_monitor("alice", link(str(500 + number)), f"one-way-{number}")
+        service.create_monitor("alice", SEARCHES[number], f"one-way-{number}")
     yen = service.create_monitor("alice", IN_YEN, "priced-in-yen")
     worker = Worker(service, browser, monotonic=lambda: elapsed[0], fares=fares)
     result = worker.tick(max_targets=5, period_seconds=60)
@@ -465,7 +496,7 @@ def test_a_source_that_does_not_answer_is_asked_once_a_run(service, clock, fares
 
     fares.collect = silent
     flights = [
-        service.create_monitor("alice", link(str(500 + number)), f"one-way-{number}")
+        service.create_monitor("alice", SEARCHES[number], f"one-way-{number}")
         for number in range(10)
     ]
     back = service.create_monitor("alice", RETURN, "round-trip")
@@ -482,7 +513,7 @@ def test_a_source_that_does_not_answer_is_asked_once_a_run(service, clock, fares
 @pytest.mark.parametrize("code", ["source_unavailable", "source_unreadable"])
 def test_a_failed_search_leaves_the_other_flights_for_the_next_run(service, run, fares, code):
     flights = [
-        service.create_monitor("alice", link(str(500 + number)), f"one-way-{number}")
+        service.create_monitor("alice", SEARCHES[number], f"one-way-{number}")
         for number in range(3)
     ]
     fares.amount = CollectionFailure(code)
@@ -499,8 +530,8 @@ def test_a_failed_search_leaves_the_other_flights_for_the_next_run(service, run,
 @pytest.mark.parametrize("status", [429, 503])
 def test_a_run_stops_asking_skiplagged_when_a_search_fails(service, clock, browser, status):
     search = Search(answer=httpx.Response(status))
-    for airline in ("UA", "AA", "DL"):
-        service.create_monitor("alice", link(airline=airline), "one-way-on-" + airline)
+    for day in DAYS[:3]:
+        service.create_monitor("alice", link(day=day), "one-way-on-" + day)
     fares = SkiplaggedFares(httpx.MockTransport(search), clock=lambda: clock[0])
     worker = Worker(service, browser, monotonic=lambda: 0, fares=fares)
     assert worker.tick(max_targets=5, period_seconds=60)["failed"] == 1
@@ -509,10 +540,9 @@ def test_a_run_stops_asking_skiplagged_when_a_search_fails(service, clock, brows
 
 
 def test_a_run_sends_skiplagged_few_requests(service, clock, browser):
-    airlines = ("UA", "AA", "DL", "B6", "AS", "F9", "TK", "BA")
-    search = Search(*(flight(airline + "414") for airline in airlines))
-    for airline in airlines:
-        service.create_monitor("alice", link(airline=airline), "one-way-on-" + airline)
+    search = Search(*(flight(day=day) for day in DAYS))
+    for day in DAYS[:8]:
+        service.create_monitor("alice", link(day=day), "one-way-on-" + day)
     fares = SkiplaggedFares(httpx.MockTransport(search), clock=lambda: clock[0])
     worker = Worker(service, browser, monotonic=lambda: 0, fares=fares)
     for checked, requests in ((6, 8), (2, 4)):
@@ -520,6 +550,213 @@ def test_a_run_sends_skiplagged_few_requests(service, clock, browser):
         assert worker.tick(max_targets=5, period_seconds=60)["collected"] == checked
         assert len(search.requests) == requests
         clock[0] += 60
+
+
+def test_flights_of_a_route_a_day_and_a_party_share_a_search():
+    spec = import_link(ONE_WAY)
+    assert search_of(import_link(link("1565", airline="AA"))) == search_of(spec)
+    assert search_of(import_link(link(adults=2))) != search_of(spec)
+    for part, other in (("origin", "ORD"), ("destination", "ORD"), ("date", DAYS[1])):
+        changed = deepcopy(spec)
+        changed["segments"][0]["legs"][0][part] = other
+        assert search_of(changed) != search_of(spec)
+
+
+class Repeats(Search):
+    """Skiplagged with its memory, as measured on December 24, 2026. It keeps one answer for a
+    route, a day and a number of travelers, whatever the airline, and gives it again until
+    five minutes pass without that search. Every new look finds other prices."""
+
+    def __init__(self, clock, *numbers):
+        super().__init__(answer=self.again)
+        self.clock, self.numbers, self.kept, self.looks = clock, numbers, {}, []
+        self.unusable = 0  # So many looks, the first ones, find no price that can be used.
+
+    def again(self, request):
+        search = json.loads(request.content)["params"]["arguments"]
+        day = search["departureDate"]
+        asked = (search["origin"], search["destination"], day, search["adults"])
+        look, last = self.kept.get(asked, (0, 0))
+        if self.clock[0] - last >= 5 * 60:
+            self.looks.append(self.clock[0])
+            look = len(self.looks)
+        self.kept[asked] = look, self.clock[0]
+        cost = 200 + look
+        page = f"https://example.test/?price=[{self.looks[look - 1]},{cost}00]"
+        sold = [] if look <= self.unusable else ["standard", "nonstop"]
+        flights = [
+            flight(number, cost, day, deepLink=page, attributes=sold) for number in self.numbers
+        ]
+        return replied({"content": [], "structuredContent": {"flights": flights}})
+
+
+@pytest.fixture
+def remembering(service, clock, browser):
+    """Runs the worker on its schedule with a Skiplagged that repeats itself."""
+    skiplagged = Repeats(clock, "UA414", "UA1565", "UA1753", "AA414")
+    fares = SkiplaggedFares(httpx.MockTransport(skiplagged), clock=lambda: clock[0])
+    worker = Worker(service, browser, monotonic=lambda: 0, fares=fares)
+
+    def runs(minutes, period=60):
+        """The number of checks in that time that got a price, failed and were skipped."""
+        first, counts = clock[0], []
+        for number in range(minutes * 60 // period):
+            # A run starts a little early or late, as the schedule's do.
+            clock[0] = first + number * period + (0, 1, -1, 3, 0, -2, 2)[number % 7]
+            counts.append(worker.tick(max_targets=5, period_seconds=period))
+        clock[0] = first + minutes * 60
+        return tuple(
+            sum(count[name] for count in counts) for name in ("collected", "failed", "skipped")
+        )
+
+    skiplagged.runs = runs
+    return skiplagged
+
+
+def ages(service, monitor, since=0):
+    """How old each recorded price of a flight was when its check got it."""
+    page = service.store.page("history:" + monitor["target_id"], limit=1000)
+    prices = [item.data for item in page.items if item.data["observed_at"] >= since]
+    return [price["observed_at"] - price["priced_at"] for price in prices]
+
+
+def test_every_check_gets_a_new_price(service, clock, remembering):
+    one = service.create_monitor("alice", ONE_WAY, "one-way-trip")
+    assert remembering.runs(minutes=1) == (1, 0, 0)
+    # Another account adds a flight with the same search a minute later, and a third one of
+    # another airline two minutes after that. Each checked on its own, they would keep the
+    # first price alive.
+    two = service.create_monitor("bob", link("1565"), "same-search")
+    assert remembering.runs(minutes=2) == (2, 0, 0)
+    three = service.create_monitor("carol", link(airline="AA"), "same-search-too")
+    assert remembering.runs(minutes=1) == (3, 0, 0)
+    alone = service.create_monitor("carol", SEARCHES[1], "another-search")
+    joined = clock[0]
+    assert remembering.runs(minutes=120) == (3 * 20 + 20, 0, 0)
+    # Whoever joins gets the price there is at once, and a new one with every check after.
+    assert ages(service, three)[0] == 3 * 60 and ages(service, alone)[0] == 0
+    for monitor, checks in ((one, 20), (two, 20), (three, 20), (alone, 19)):
+        assert ages(service, monitor, since=joined + 4 * 60) == [0] * checks
+    # Three flights cost Skiplagged no more searches than one.
+    days = [search["departureDate"] for search in remembering.searches]
+    assert days.count(DAYS[0]) - 3 == days.count(DAYS[1]) == 20
+
+
+def test_a_worker_that_runs_seldom_gets_new_prices_too(service, remembering):
+    monitor = service.create_monitor("alice", ONE_WAY, "one-way-trip")
+    # Every fifth minute would be too soon, so it is every tenth.
+    assert remembering.runs(minutes=60, period=300) == (6, 0, 0)
+    assert ages(service, monitor) == [0] * 6
+
+
+def test_a_flight_checked_seldom_takes_part_in_the_searches_there_are(service, remembering):
+    often = service.create_monitor("alice", ONE_WAY, "one-way-trip")
+    remembering.runs(minutes=2)
+    seldom = service.create_monitor("bob", link("1565"), "half-hour", interval_seconds=1800)
+    remembering.runs(minutes=121)
+    assert set(ages(service, seldom)[1:]) == set(ages(service, often)[2:]) == {0}
+    assert 5 <= len(ages(service, seldom)) <= 6
+    assert len(remembering.searches) == len(ages(service, often))
+
+
+def test_an_answer_that_cannot_be_used_is_not_kept_alive(service, remembering):
+    watched = [
+        service.create_monitor("alice", link(number), "one-way-" + number)
+        for number in ("414", "1565", "1753")
+    ]
+    remembering.unusable = 1
+    # The failed search counts for all three. Each repeating it on its own, a minute after
+    # the one before, they would get the same answer for as long as they are watched.
+    assert remembering.runs(minutes=30) == (12, 3, 0)
+    assert [ages(service, monitor) for monitor in watched] == [[0] * 4] * 3
+    assert len(remembering.searches) == 5
+
+
+def test_a_shorter_interval_from_an_earlier_release_is_lifted(service, remembering):
+    monitor = service.create_monitor("alice", ONE_WAY, "one-way-trip")
+    stored = service.store.get("monitor:" + monitor["id"])
+    service.store.commit([stored.update({**stored.data, "interval_seconds": 300})])
+    assert remembering.runs(minutes=30) == (5, 0, 0)
+    assert ages(service, monitor) == [0] * 5
+    assert service.get_monitor("alice", monitor["id"])["interval_seconds"] == CHECK_INTERVAL_SECONDS
+
+
+def test_one_search_prices_every_flight_it_answers_for(service, clock, browser):
+    numbers = [str(500 + number) for number in range(12)]
+    search = Search(flight(day=DAYS[1]), *(flight("UA" + number) for number in numbers))
+    elapsed = [0]
+
+    def answer(request):
+        # Each search takes longer than a run may go on starting them.
+        elapsed[0] += FARE_SECONDS + 1 if b"tools/call" in request.content else 0
+        return search(request)
+
+    for number in numbers:
+        service.create_monitor("alice", link(number), "one-way-" + number)
+    clock[0] += 1
+    service.create_monitor("alice", SEARCHES[1], "another-search")
+    fares = SkiplaggedFares(httpx.MockTransport(answer), clock=lambda: clock[0])
+    worker = Worker(service, browser, monotonic=lambda: elapsed[0], fares=fares)
+    assert worker.tick(max_targets=5, period_seconds=60)["collected"] == 12
+    assert len(search.searches) == 1
+    elapsed[0] = 0
+    clock[0] += 60
+    # The others are not checked again for a search that has nothing to do with them.
+    assert worker.tick(max_targets=5, period_seconds=60)["collected"] == 1
+    assert len(search.searches) == 2
+
+
+def test_a_search_that_always_fails_takes_no_run_from_the_others(service, clock, browser):
+    search = Search(flight(day=DAYS[1]))
+
+    def answer(request):
+        if DAYS[0].encode() in request.content:
+            return httpx.Response(503)
+        return search(request)
+
+    for number in range(12):
+        service.create_monitor("alice", link(str(500 + number)), f"failing-{number}")
+    clock[0] += 1
+    well = service.create_monitor("bob", SEARCHES[1], "another-search")
+    fares = SkiplaggedFares(httpx.MockTransport(answer), clock=lambda: clock[0])
+    worker = Worker(service, browser, monotonic=lambda: 0, fares=fares)
+    assert worker.tick(max_targets=5, period_seconds=60)["failure_codes"] == {
+        "source_unavailable": 12
+    }
+    for _ in range(60):
+        clock[0] += 60
+        worker.tick(max_targets=5, period_seconds=60)
+    assert len(service.store.query("history:" + well["target_id"])) == 10
+
+
+def test_a_flight_that_another_worker_is_checking_brings_no_search_forward(
+    service, clock, run, fares
+):
+    waiting = service.create_monitor("alice", ONE_WAY, "one-way-trip")
+    run()
+    clock[0] += 120
+    taken = target_of(service, service.create_monitor("bob", link("1565"), "same-search"))
+    service.store.commit([taken.update({**taken.data, "lease_until": clock[0] + 100})])
+    assert run()["collected"] == 0 and fares.asked == [waiting["target_id"]]
+
+
+def test_a_flight_that_another_worker_has_just_priced_is_not_checked_again(service, fares):
+    both = [
+        service.create_monitor("alice", link(number), "one-way-" + number)
+        for number in ("414", "1565")
+    ]
+    answer, others = fares.collect, []
+
+    def collect(target):
+        if not others:
+            others.append(None)
+            others[0] = service.collect_batch(fares, source=SKIPLAGGED).counts["collected"]
+        return answer(target)
+
+    fares.collect = collect
+    batch = service.collect_batch(fares, source=SKIPLAGGED)
+    assert others == [1] and batch.counts == {"collected": 1, "failed": 0, "skipped": 1}
+    assert sorted(fares.asked) == sorted(item["target_id"] for item in both)
 
 
 def alerts(service, tenant="alice"):
@@ -654,7 +891,7 @@ def test_a_run_reports_the_checks_of_each_source(service, run, fares, browser):
     }
     # A flight passed on is counted where it was checked.
     fares.amount = NOT_LISTED
-    service.create_monitor("alice", link("1565"), "another-flight")
+    service.create_monitor("alice", SEARCHES[1], "another-flight")
     assert run(after=60)["sources"]["skiplagged"] == {"collected": 0, "failed": 0, "held": 0}
 
 

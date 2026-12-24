@@ -7,9 +7,9 @@ from typing import Protocol, runtime_checkable
 
 # The schedule of price checks. A flight is checked every CHECK_INTERVAL_SECONDS when
 # its request names no interval. No flight is checked more often; an installation can offer
-# only longer intervals. A source can be slower (``sources``), and its shared pause can
-# delay when a check actually runs.
-CHECK_INTERVAL_SECONDS = 5 * 60
+# only longer intervals. It is as often as the fastest source has a new price. A source can
+# be slower (``sources``), and its shared pause can delay when a check actually runs.
+CHECK_INTERVAL_SECONDS = 6 * 60
 LONGEST_INTERVAL_SECONDS = 24 * 60 * 60
 # Google Flights is read in a browser. A failed or interrupted check there is due this
 # much later, so that Google is not asked again and again while it turns checks away.

@@ -52,7 +52,9 @@ PYTHONPATH=src .venv/bin/python -m fareflare.product_cli worker --limit 5
 Use `--chrome-binary` and `--chromedriver` for explicit executable paths. Run the
 worker periodically; each invocation collects only due monitors. Tell a scheduled
 worker how often it runs with `--period` (seconds between runs), so each check goes
-to the run nearest its time and flights keep their interval. Local delivery
+to the run nearest its time and flights keep their interval. Run it every minute for
+the shortest one; the [operations guide](OPERATIONS.md#accounts-and-capacity) says how
+the two fit together. Local delivery
 supports the dashboard inbox and verified HTTPS webhooks. `make demo` and `make webhook-demo` exercise
 the durable pipeline using clearly labeled synthetic prices without external calls.
 
@@ -196,7 +198,7 @@ works, and then sets up a second factor.
 | `FAREFLARE_BILLING_ENABLED` | `false` | No charges, checkout, or payment-provider calls |
 | `FAREFLARE_SEARCH_ENABLED` | `false` | Opt in to the constrained route-search capability |
 | `FAREFLARE_MONITOR_LIMIT` | `100` | Monitors per account |
-| `FAREFLARE_MIN_INTERVAL` | `300` | Minimum requested interval in seconds; also the interval of a flight added without one |
+| `FAREFLARE_MIN_INTERVAL` | `360` | Minimum requested interval in seconds; also the interval of a flight added without one |
 | `FAREFLARE_GLOBAL_TARGET_LIMIT` | `100` | Shared collection capacity |
 
 Billing deliberately refuses startup when enabled until a payment integration is

@@ -9,7 +9,7 @@ for the preceding bot release. Actual Telegram receipt has not been verified.
 
 ## Where prices come from
 
-Most one-way flights in US dollars are priced by Skiplagged's search every 5 minutes.
+Most one-way flights in US dollars are priced by Skiplagged's search every 6 minutes.
 Round trips, route searches, prices in yen and airlines that Skiplagged does not list
 still depend on Google serving a flight page to an anonymous automated browser. It has
 refused nearly every such check since December 16, 2026. Those checks are retried and
@@ -110,7 +110,7 @@ within that budget; identity, currency, and fare checks still apply. This improv
 handling of page updates without expanding supported flight coverage or raising
 the configured polling frequency.
 
-The hosted configuration allows 100 monitors per account, a 300-second minimum
+The hosted configuration allows 100 monitors per account, a 360-second minimum
 requested interval, and 100 shared collection targets. These limits constrain work;
 they do not guarantee a polling deadline or zero infrastructure cost. See
 [setup](FAREFLARE.md) for exact flight coverage.

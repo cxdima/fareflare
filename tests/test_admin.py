@@ -502,34 +502,34 @@ def test_intervals_are_changed_from_the_command_line_with_who_and_why(
         return admin_cli.main([*run, *command])
 
     capsys.readouterr()
-    assert change("600", "300") == 0
-    assert capsys.readouterr().out == "Monitors changed from 600 to 300 seconds: 1.\n"
-    assert service.get_monitor("alice", monitor["id"])["interval_seconds"] == 300
+    assert change("600", "360") == 0
+    assert capsys.readouterr().out == "Monitors changed from 600 to 360 seconds: 1.\n"
+    assert service.get_monitor("alice", monitor["id"])["interval_seconds"] == 360
     entry = store.page("admin_audit", limit=10).items[-1].data
     assert (entry["action"], entry["admin"]) == ("intervals", "root@example.com")
     assert entry["detail"] == {
-        "interval_seconds": [600, 300],
+        "interval_seconds": [600, 360],
         "monitors": 1,
         "reason": "Skiplagged answers in seconds",
         "via": "command line",
         "os_user": pwd.getpwuid(os.getuid()).pw_name,
     }
     # Only an admin, with a reason, and never to an interval no monitor may have.
-    assert change("300", "600", admin="helper@example.com") == 1
-    assert change("300", "600", reason=" ") == 1
+    assert change("360", "600", admin="helper@example.com") == 1
+    assert change("360", "600", reason=" ") == 1
     for refused, why in (
-        ("300", "is the old one"),
-        ("60", "must be 300–86400 seconds"),
-        ("86401", "must be 300–86400 seconds"),
+        ("360", "is the old one"),
+        ("300", "must be 360–86400 seconds"),
+        ("86401", "must be 360–86400 seconds"),
     ):
         capsys.readouterr()
-        assert change("300", refused) == 1
+        assert change("360", refused) == 1
         assert capsys.readouterr().err == f"error: The new interval {why}\n"
     # This installation offers no shorter one.
     monkeypatch.setenv("FAREFLARE_MIN_INTERVAL", "900")
-    assert change("300", "600") == 1
+    assert change("360", "600") == 1
     assert "900–86400" in capsys.readouterr().err
-    assert service.get_monitor("alice", monitor["id"])["interval_seconds"] == 300
+    assert service.get_monitor("alice", monitor["id"])["interval_seconds"] == 360
     assert len(store.page("admin_audit", limit=10).items) == 1
 
 
@@ -552,14 +552,14 @@ def test_a_change_of_intervals_that_stops_halfway_is_recorded_and_can_be_finishe
         return change_one(self, *args)
 
     monkeypatch.setattr(MonitoringService, "change_interval", busy)
-    command = ["change-interval", "600", "300", "--as", "root@example.com", "--reason", "Faster"]
+    command = ["change-interval", "600", "360", "--as", "root@example.com", "--reason", "Faster"]
     capsys.readouterr()
     assert admin_cli.main([*run, *command]) == 1
     assert "run this again for the rest" in capsys.readouterr().err
-    assert len(service.monitors_checked_every(300)) == 1
+    assert len(service.monitors_checked_every(360)) == 1
     assert admin_cli.main([*run, *command]) == 0
-    assert capsys.readouterr().out == "Monitors changed from 600 to 300 seconds: 2.\n"
-    assert len(service.monitors_checked_every(300)) == 3
+    assert capsys.readouterr().out == "Monitors changed from 600 to 360 seconds: 2.\n"
+    assert len(service.monitors_checked_every(360)) == 3
     # Nothing was changed without a record of who did it.
     records = [item.data["detail"]["monitors"] for item in store.page("admin_audit").items]
     assert sorted(records) == [2, 3]

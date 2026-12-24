@@ -5,7 +5,6 @@ import json
 import socket
 import threading
 import time
-from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -22,12 +21,12 @@ NOW = 1_793_653_200
 DAY = "2027-03-14"
 
 
-def link(number="414", *, airline="UA", adults=1, currency="USD", back=False):
+def link(number="414", *, airline="UA", day=DAY, adults=1, currency="USD", back=False):
     def direction(origin, destination, date):
         leg = {"origin": origin, "destination": destination, "airline": airline, "number": number}
         return {"date": date, "legs": [leg]}
 
-    trip = [direction("DEN", "DFW", DAY)]
+    trip = [direction("DEN", "DFW", day)]
     if back:
         trip.append(direction("DFW", "DEN", "2027-03-20"))
     return itinerary_link(trip, adults=adults, currency=currency)
@@ -37,12 +36,12 @@ def without_basic(url):
     return change_token(url, lambda message: setattr(message, "exclude_basic", 1))
 
 
-def flight(number="UA414", amount=279, **changes):
+def flight(number="UA414", amount=279, day=DAY, **changes):
     """One entry of an answer, as Skiplagged writes it."""
     return {
-        "id": f"DEN-DFW-{DAY}-trip={number}",
-        "departure": {"airport": "DEN", "dateTime": f"{DAY}T15:35:00-06:00"},
-        "arrival": {"airport": "DFW", "dateTime": f"{DAY}T18:39:00-05:00"},
+        "id": f"DEN-DFW-{day}-trip={number}",
+        "departure": {"airport": "DEN", "dateTime": f"{day}T15:35:00-06:00"},
+        "arrival": {"airport": "DFW", "dateTime": f"{day}T18:39:00-05:00"},
         "duration": "2h 4m",
         "layovers": 0,
         "price": {"amount": amount, "currency": "USD", "usdAmount": amount},
@@ -135,7 +134,6 @@ def test_a_search_asks_for_whole_nonstop_tickets_and_says_nothing_about_who_asks
             "origin": "DEN",
             "destination": "DFW",
             "departureDate": DAY,
-            "preferredAirlines": ["UA"],
             "maxStops": "none",
             "fareClass": "economy",
             "adults": 2,
@@ -160,13 +158,11 @@ def test_a_search_asks_for_whole_nonstop_tickets_and_says_nothing_about_who_asks
 
 
 def test_flights_that_share_a_search_share_its_answer():
-    search = Search(flight(), flight("UA1565", 374))
+    search = Search(flight(), flight("UA1565", 374), flight("AA414", 319))
     with fares(search).batch() as checks:
-        amounts = [
-            checks.collect(import_link(link(number))).amount_minor
-            for number in ("414", "1565", "414")
-        ]
-        assert amounts == [27900, 37400, 27900] and len(search.searches) == 1
+        flights = (link(), link("1565"), link(airline="AA"), link())
+        amounts = [checks.collect(import_link(url)).amount_minor for url in flights]
+        assert amounts == [27900, 37400, 31900, 27900] and len(search.searches) == 1
         checks.collect(import_link(link(adults=2)))
     assert len(search.searches) == 2 and len(search.requests) == 4  # Greeted once.
     # The next run asks again.
@@ -260,7 +256,7 @@ def test_an_answer_that_never_ends_is_given_up_in_time(monkeypatch, part):
 
 def test_a_search_and_its_greeting_share_one_limit(monkeypatch):
     monkeypatch.setattr(skiplagged, "SEARCH_SECONDS", 0.3)
-    search, steps = Search(flight()), []
+    search, steps = Search(flight(day="2027-03-15")), []
 
     async def slow(request):
         steps.append(json.loads(request.content)["method"])
@@ -271,9 +267,9 @@ def test_a_search_and_its_greeting_share_one_limit(monkeypatch):
         with pytest.raises(CollectionFailure, match="timeout"):
             checks.collect(import_link(link()))
         assert steps == ["initialize", "notifications/initialized"]
-        # What was cut short is made again from the start.
+        # What was cut short is made again from the start, for the next search.
         monkeypatch.setattr(skiplagged, "SEARCH_SECONDS", 5)
-        assert checks.collect(import_link(link())).amount_minor == 27900
+        assert checks.collect(import_link(link(day="2027-03-15"))).amount_minor == 27900
 
 
 def test_a_name_lookup_that_hangs_does_not_hold_a_run_up(monkeypatch):
@@ -511,8 +507,8 @@ def test_a_real_answer_for_two_is_read_as_their_total():
     assert reading.schedule == (SliceTimes("15:35", "18:39", 0, 124),)
 
 
-def test_a_failed_greeting_is_made_again_for_the_next_flight():
-    search, tries = Search(flight()), []
+def test_a_failed_greeting_is_made_again_for_the_next_search():
+    search, tries = Search(flight(day="2027-03-15")), []
 
     def answer(request):
         if json.loads(request.content)["method"] == "initialize":
@@ -522,8 +518,16 @@ def test_a_failed_greeting_is_made_again_for_the_next_flight():
         return search(request)
 
     with SkiplaggedFares(httpx.MockTransport(answer), lambda: NOW).batch() as checks:
-        target = import_link(link())
         with pytest.raises(CollectionFailure, match="source_unavailable"):
-            checks.collect(deepcopy(target))
-        assert checks.collect(target).amount_minor == 27900
+            checks.collect(import_link(link()))
+        assert checks.collect(import_link(link(day="2027-03-15"))).amount_minor == 27900
     assert len(tries) == 2
+
+
+def test_a_search_is_made_once_a_run_whatever_comes_of_it():
+    search = Search(answer=replied({"isError": True, "content": []}))
+    with fares(search).batch() as checks:
+        for number in ("414", "1565", "1753"):
+            with pytest.raises(CollectionFailure, match="not_listed"):
+                checks.collect(import_link(link(number)))
+    assert len(search.searches) == 1

@@ -72,8 +72,8 @@ def test_api_monitor_ownership_and_policy_validation(client, flight_url):
 def test_api_rejects_unsupported_input_and_conflicting_idempotency(client, flight_url):
     assert create(client, "https://localhost/admin").status_code == 422
     created = create(client, flight_url)
-    # A request without an interval is checked every five minutes.
-    assert created.status_code == 202 and created.json()["interval_seconds"] == 300
+    # A request without an interval is checked every six minutes.
+    assert created.status_code == 202 and created.json()["interval_seconds"] == 360
     response = client.post(
         "/v1/monitors",
         headers={**auth(), "Idempotency-Key": "create-request"},
@@ -101,7 +101,7 @@ def test_api_history_and_alerts_expose_observation_freshness(client, service, fl
     assert client.get(f"/v1/monitors/{monitor['id']}", headers=auth()).json()["stale"] is True
 
 
-@pytest.mark.parametrize(("back", "interval"), [(False, 300), (True, 600)])
+@pytest.mark.parametrize(("back", "interval"), [(False, 360), (True, 600)])
 def test_history_keeps_the_field_that_open_dashboards_draw_with(
     client, service, clock, back, interval
 ):

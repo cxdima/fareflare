@@ -98,7 +98,7 @@ class ProductConfig:
                 ),
             )
         except (TypeError, ValueError) as exc:
-            raise ValueError("Invalid product configuration") from exc
+            raise ValueError(f"Invalid product configuration: {exc}") from exc
 
     def public(self) -> dict:
         return {

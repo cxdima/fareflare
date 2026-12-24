@@ -38,7 +38,8 @@ confidence because they saw the recorded price history, not a guess.
 ## Operating Context
 
 - Entry: a Google Flights link for a selected itinerary or a supported route search.
-- Checks start at 15-minute intervals. A fare can change between checks.
+- Checks start at 6-minute intervals, or 10 on Google Flights. A fare can change between
+  checks.
 - Alerts arrive in the dashboard, in Telegram once connected, or at a verified webhook.
 - Sign-up is open to anyone and takes an email address and a password. Sign-in uses
   the password, a passkey, or the password plus an authenticator code; a forgotten

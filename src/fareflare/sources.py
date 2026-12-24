@@ -8,6 +8,7 @@ automated ones away at will, which is why it comes second.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from fareflare.contracts import CHECK_INTERVAL_SECONDS, RETRY_SECONDS, CollectionFailure
 from fareflare.limits import FARE_SEARCH, currencies, outside
@@ -37,8 +38,11 @@ class Source:
         return ", ".join(kinds[:-1]) + ", and " + kinds[-1] if len(kinds) > 1 else kinds[0]
 
 
-# A failed search is simply made again when the flight's next one is due. Every failure of
-# one is about the search, except NOT_LISTED.
+# Skiplagged keeps an answer until nobody has made the same ``Search`` for five minutes, and
+# gives it again to everyone who does. Asked every five minutes or more often, it can repeat
+# one price for hours. Six minutes apart, each search is a new look at the prices. A failed
+# one is simply made again when the next one is due. Every failure of one is about the
+# search, except NOT_LISTED.
 SKIPLAGGED = Source(
     "skiplagged",
     "Skiplagged",
@@ -84,6 +88,23 @@ def searchable(spec: dict) -> bool:
         and outside(FARE_SEARCH, spec) is None
         and not asks_for_more(spec)
     )
+
+
+class Search(NamedTuple):
+    """What Skiplagged is asked, and keeps one answer to: every airline's nonstop flights
+    between two airports on one day."""
+
+    origin: str
+    destination: str
+    date: str
+    adults: int
+    currency: str
+
+
+def search_of(spec: dict) -> Search:
+    """The search that prices a ``searchable`` flight."""
+    leg = spec["segments"][0]["legs"][0]
+    return Search(leg["origin"], leg["destination"], leg["date"], spec["adults"], spec["currency"])
 
 
 def source_of(flight: dict) -> Source:

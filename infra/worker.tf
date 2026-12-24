@@ -36,9 +36,9 @@ variable "worker_max_targets" {
 }
 
 variable "worker_schedule_minutes" {
-  description = "Wake-up interval; only due targets launch Chrome."
+  description = "Wake-up interval; only due targets launch Chrome. Flights keep the shortest check interval on a 1 minute schedule; on a 5 minute one, those priced by Skiplagged's search are checked every 10 minutes."
   type        = number
-  default     = 5
+  default     = 1
   validation {
     condition     = contains([1, 5, 15], var.worker_schedule_minutes)
     error_message = "Use a 1, 5 or 15 minute worker schedule."

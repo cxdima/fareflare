@@ -107,7 +107,7 @@ Fareflare asks Skiplagged's free search for the flights it lists and opens publi
 Flights pages for the others ([price sources](OPERATIONS.md#price-sources)). Shared
 targets avoid duplicate checks for identical pricing inputs. Customer-specific policies
 and notification destinations do not create extra targets. Flights that one search
-answers for share it within a run.
+answers for are checked together.
 
 `PublicGoogleFlightsProvider.batch()` reuses one anonymous browser for compatible
 targets, up to 20 attempts. It resets page/cookies/storage between targets, opens a

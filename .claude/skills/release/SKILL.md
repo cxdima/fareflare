@@ -98,8 +98,8 @@ terraform -chdir=infra apply -no-color "$PWD/$R/rollback.tfplan"       # with th
 ```
 
 Before going back to a release from before `skiplagged.py`, run `admin_cli change-interval
-300 600` (docs/OPERATIONS.md, Price sources): that release would open Google Flights every
-five minutes for each flight that asks for it.
+300 360` and then `360 600` (docs/OPERATIONS.md, Price sources): that release would open
+Google Flights every five or six minutes for each flight that asks for it.
 
 Each image repository keeps its newest ten images, so a rollback can reach ten releases
 back. Rolling back images does not undo a data migration: after an identity-changing

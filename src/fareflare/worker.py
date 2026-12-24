@@ -15,11 +15,14 @@ from fareflare.sources import GOOGLE, SKIPLAGGED, Source
 
 # Skiplagged limits the requests a minute without saying to how many. It has turned away
 # the eleventh of a few seconds, so a run, which can come every minute, sends at most
-# eight: two to open the conversation and one for each flight.
-FARE_CHECKS = 6
+# eight: two to open the conversation and one for each search.
+FARE_SEARCHES = 6
 # No search starts after this long, so that even one that takes all the time it may
 # (``skiplagged.SEARCH_SECONDS``) is over while a browser check can still start.
 FARE_SECONDS = 15
+# A run may search this long before a flight's time and no longer, however far apart the
+# runs are: a search made too soon after the last one gets its answer again (``sources``).
+FARE_EARLY_SECONDS = 30
 # A browser check may take this long, so none starts with less of the run left.
 BROWSER_SECONDS = 120
 BROWSER_COUNTS = ("browser_launches", "browser_reuses", "browser_restarts", "page_reloads")
@@ -85,7 +88,7 @@ class Worker:
         counts["sources"] = {}
 
         def collect(
-            prices: PriceProvider, source: Source | None, limit: int, seconds: int
+            prices: PriceProvider, source: Source | None, limit: int, seconds: int, early: int
         ) -> CollectionBatch:
             # Batching is an explicit provider capability; ordinary providers retain
             # their collect-only contract. The scope closes before dispatch/delivery.
@@ -102,7 +105,7 @@ class Worker:
                     provider,
                     limit=limit,
                     source=source,
-                    early_seconds=period_seconds // 2,
+                    early_seconds=early,
                     should_continue=lambda: self.monotonic() - started <= seconds,
                 )
                 if callable(batch_factory):
@@ -122,14 +125,17 @@ class Worker:
             codes.update(batch.failure_codes)
             return batch
 
+        early = period_seconds // 2
         if self.fares is not None:
-            fares = collect(self.fares, SKIPLAGGED, FARE_CHECKS, FARE_SECONDS)
+            early_search = min(early, FARE_EARLY_SECONDS)
+            fares = collect(self.fares, SKIPLAGGED, FARE_SEARCHES, FARE_SECONDS, early_search)
             counts["limit_wait_seconds"] = fares.challenge_wait_seconds
         batch = collect(
             self.provider,
             GOOGLE if self.fares else None,
             max_targets,
             budget_seconds - BROWSER_SECONDS,
+            early,
         )
         counts["challenge_wait_seconds"] = batch.challenge_wait_seconds
         counts["outage_wait_seconds"] = batch.outage_wait_seconds

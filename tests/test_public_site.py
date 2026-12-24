@@ -268,13 +268,13 @@ def test_content_tracks_config_and_never_executes_brand_text():
     config = ProductConfig(
         public_url="https://preview.example.com",
         product_name="</script><img src=x onerror=alert(1)>",
-        min_interval_seconds=300,
+        min_interval_seconds=900,
         monitor_limit=4,
         registration_mode="open",
     )
     doc = content_document(config)
     text = str(doc)
-    assert "minimum requested interval of 5 minutes" in text
+    assert "minimum requested interval of 15 minutes" in text
     assert "4 monitors" in text and "free and open" in text
     assert "Route searches are off here" in text
     shell = "<html><head></head><body><app-root></app-root></body></html>"
