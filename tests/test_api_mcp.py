@@ -8,6 +8,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from fareflare.api import create_app
 from fareflare.mcp_server import make_server
 from fareflare.service import Reading
+from tests.test_skiplagged import link
 
 KEYS = {"alice": "a" * 40, "bob": "b" * 40}
 
@@ -71,12 +72,12 @@ def test_api_monitor_ownership_and_policy_validation(client, flight_url):
 def test_api_rejects_unsupported_input_and_conflicting_idempotency(client, flight_url):
     assert create(client, "https://localhost/admin").status_code == 422
     created = create(client, flight_url)
-    # A request without an interval is checked every ten minutes.
-    assert created.status_code == 202 and created.json()["interval_seconds"] == 600
+    # A request without an interval is checked every five minutes.
+    assert created.status_code == 202 and created.json()["interval_seconds"] == 300
     response = client.post(
         "/v1/monitors",
         headers={**auth(), "Idempotency-Key": "create-request"},
-        json={"url": flight_url, "interval_seconds": 300},
+        json={"url": flight_url, "interval_seconds": 900},
     )
     assert response.status_code == 409
     assert client.post("/v1/monitors", content=b"x" * 17000, headers=auth()).status_code == 413
@@ -98,6 +99,18 @@ def test_api_history_and_alerts_expose_observation_freshness(client, service, fl
     assert client.get("/v1/alerts", headers=auth("bob")).json()["items"] == []
     clock[0] += 1801
     assert client.get(f"/v1/monitors/{monitor['id']}", headers=auth()).json()["stale"] is True
+
+
+@pytest.mark.parametrize(("back", "interval"), [(False, 300), (True, 600)])
+def test_history_keeps_the_field_that_open_dashboards_draw_with(
+    client, service, clock, back, interval
+):
+    # The release of 2026-12-23 reads it from each price and draws nothing without it. A
+    # round trip is Google's, which is asked less often than the monitor would be.
+    monitor = create(client, link(back=back)).json()
+    service.record(Reading(monitor["target_id"], 45000, "USD", clock[0], "test"), "observed")
+    page = client.get(f"/v1/monitors/{monitor['id']}/history", headers=auth()).json()
+    assert page["items"][0]["lasts_seconds"] == monitor["interval_seconds"] == interval
 
 
 def test_a_monitor_reports_the_lowest_price_it_has_recorded(client, service, flight_url, clock):

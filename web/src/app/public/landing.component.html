@@ -20,7 +20,7 @@
 <section class="facts public-container" aria-labelledby="facts-title">
   <div class="section-head">
     <h2 id="facts-title" class="display">Recorded, <em>not predicted</em></h2>
-    <p>Fareflare keeps every price it sees, with the time it saw it. Nothing here is a forecast.</p>
+    <p>Fareflare records the prices it finds, with their times. Nothing here is a forecast.</p>
   </div>
   <div class="bento">
     <article class="tile tile-lime">
@@ -32,8 +32,8 @@
         loading="lazy"
         decoding="async"
       />
-      <h3>Checks start at 10-minute intervals</h3>
-      <p>Each check is saved with its time, so you can see how fresh a price is.</p>
+      <h3>{{ site.schedule() }}</h3>
+      <p>Each price is saved with the time it was read, so you can see how fresh it is.</p>
     </article>
     <article class="tile tile-card">
       <img
@@ -45,7 +45,7 @@
         decoding="async"
       />
       <h3>No Google account connection</h3>
-      <p>Fareflare reads the public price of the link you paste.</p>
+      <p>Fareflare reads the public price of the flights in your link.</p>
     </article>
     <article class="tile tile-ink">
       <img
@@ -166,9 +166,13 @@
         Will I catch every price change?<i class="bi bi-plus-lg" aria-hidden="true"></i>
       </summary>
       <p>
-        Checks start at 10-minute intervals, so a fare can change between observations. Your
-        dashboard shows the last recorded price and when it was checked. Always confirm the price
-        before booking.
+        No. {{ site.schedule() }}, and a fare can change between them.
+        @for (source of site.slower(); track source.name) {
+          Flights priced only on {{ source.name }} are checked at most every
+          {{ source.minutes }} minutes.
+        }
+        A check can also be answered with a price that was read an hour or more earlier. Your
+        dashboard shows how old each price is. Always confirm the price before booking.
       </p>
     </details>
     <details name="faq">

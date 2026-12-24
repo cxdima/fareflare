@@ -9,7 +9,7 @@ test('mobile alert rows keep the price and retry action reachable without horizo
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/app#alerts');
   await expect(page.getByRole('table')).toBeVisible();
-  await expect(page.getByRole('cell', { name: '$245.00', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: '$245.00 may be Basic' })).toBeVisible();
   const retry = page.getByRole('button', { name: 'Retry delivery for DEN → DFW' });
   await expect(retry).toBeVisible();
   const bounds = await retry.boundingBox();

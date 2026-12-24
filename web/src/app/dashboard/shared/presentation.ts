@@ -1,4 +1,4 @@
-import type { Monitor, Segment, SliceTimes } from '../../core/types';
+import type { Monitor, Observation, Segment, SliceTimes } from '../../core/types';
 
 export function routeName(monitor: Monitor): string {
   const legs = monitor.target.segments[0]?.legs ?? [];
@@ -12,6 +12,16 @@ export function flightNumbers(segments: Segment[]): string {
     .filter((leg) => leg.airline && leg.number)
     .map((leg) => `${leg.airline} ${leg.number}`)
     .join(', ');
+}
+/** The fare a price is for, with what it may be instead, or nothing when neither is recorded. */
+export function fareLabel(item: Observation): string {
+  const name = item.fare_name || (item.fare_note ? 'Economy' : '');
+  return [name, item.fare_note].filter(Boolean).join(', ');
+}
+/** When a price was read, if that was at least `seconds` before the check that recorded it. */
+export function readEarlier(item: Observation, seconds: number | undefined): number | null {
+  const readAt = item.priced_at ?? item.observed_at;
+  return seconds && item.observed_at - readAt >= seconds ? readAt : null;
 }
 const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 /** Recorded clock times for the flights last priced, or none when they do not fit the trip. */

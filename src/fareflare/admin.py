@@ -19,10 +19,11 @@ from collections import Counter
 from collections.abc import Callable
 
 from fareflare.accounts import Accounts
-from fareflare.collection_limits import collection_limit
+from fareflare.collection_limits import pauses
 from fareflare.health import status_report
 from fareflare.refusals import refusal_report
 from fareflare.service import BLOCKED, COLLECTING, EXPIRED, IDLE, MonitoringService, NotFound
+from fareflare.sources import source_of
 from fareflare.store import Conflict, Document, Store
 from fareflare.switches import KEY as SWITCHES_KEY
 from fareflare.switches import NAMES as SWITCH_NAMES
@@ -238,7 +239,9 @@ class Admin:
             },
             "signups": [{"day": day, "count": count} for day, count in signups.items()],
             "flights": self._flight_summary(),
-            "collection": status_report(self.store, now),
+            "collection": status_report(
+                self.store, now, searches=self.accounts.config.search_enabled
+            ),
             "refusals": refusal_report(self.store, now),
             "email": self.accounts.email_usage(),
             "switches": self.accounts.switches(),
@@ -290,7 +293,7 @@ class Admin:
     def flights(self) -> dict:
         """Every flight being collected, with who watches it."""
         accounts, _ = self._scan("accounts")
-        resume_at = collection_limit(self.store).due
+        resume_at = pauses(self.store)
         names = {account.data["id"]: _name(account.data) for account in accounts}
         items = []
         for partition, state in self._STATES:
@@ -313,15 +316,17 @@ class Admin:
                             "created_at": monitor.data.get("created_at"),
                         }
                     )
+                source = source_of(data)
                 items.append(
                     {
                         "id": data["spec"]["id"],
                         "state": state,
+                        "source": source.name,
                         "target": data["spec"],
                         "latest": data.get("latest"),
                         "failures": data.get("failures", 0),
                         "last_error": data.get("last_error"),
-                        "next_check_at": max(document.due, resume_at)
+                        "next_check_at": max(document.due, resume_at[source.name])
                         if state == "collecting"
                         else None,
                         "interval_seconds": data.get("interval_seconds"),
@@ -364,6 +369,7 @@ class Admin:
                 "observed_at": (alert.get("observation") or {}).get("observed_at"),
                 "amount_minor": (alert.get("observation") or {}).get("amount_minor"),
                 "currency": (alert.get("observation") or {}).get("currency"),
+                "fare_note": (alert.get("observation") or {}).get("fare_note"),
             }
             for alert in self.service.alerts_page(tenant, limit=20)["items"]
         ]
@@ -520,6 +526,20 @@ class Admin:
             detail["reason"] = reason.strip()
         self._record(admin, FLIGHT_ACTIONS[status], account.data, detail)
         return result
+
+    def change_intervals(
+        self, admin: dict, old: int, new: int, reason: str, context: dict | None = None
+    ) -> int:
+        """Give every monitor with one interval another, recording who, why and where. The
+        record comes first: a run that stops halfway has one too, and can be run again."""
+        if old == new:
+            raise ValueError("The new interval is the old one")
+        if not self.service.allows_interval(new):
+            raise ValueError(f"The new interval must be {self.service.interval_range} seconds")
+        monitors = self.service.monitors_checked_every(old)
+        detail = {"interval_seconds": [old, new], "monitors": len(monitors), "reason": reason}
+        self._record(admin, "intervals", None, {**detail, **(context or {})})
+        return sum(self.service.change_interval(monitor, old, new) for monitor in monitors)
 
     def set_switches(
         self, admin: dict, changes: dict, reason: str = "", context: dict | None = None

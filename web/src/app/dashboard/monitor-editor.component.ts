@@ -64,6 +64,15 @@ export class MonitorEditorComponent implements OnInit {
       ),
     ),
   ]);
+  /** Said when the flight may be priced where checks cannot be as frequent as chosen. */
+  readonly slowerSources = computed(() =>
+    (this.workspace.session.config()?.sources ?? [])
+      .filter((source) => source.min_interval_seconds > Number(this.model().interval))
+      .map(
+        ({ name, flights, min_interval_seconds: seconds }) =>
+          `Flights priced on ${name} are checked no more often than every ${seconds / 60} minutes: ${flights}.`,
+      ),
+  );
   readonly editor = form(this.model, (path) => {
     required(path.url, { when: () => !this.monitor() });
     min(path.minimum, 0);

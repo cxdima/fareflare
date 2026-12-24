@@ -429,12 +429,12 @@ def test_delivery_reads_current_account_presentation_without_invalidating_queue(
     assert connections.send(queued)
     # The price and the time of the check follow the account's region, clock and zone.
     assert "<b>120\xa0$</b>" in sent[-1]["text"]
-    assert "<i>Checked 02.11.2026 15:00</i>" in sent[-1]["text"]
+    assert "<i>Price from 02.11.2026 15:00</i>" in sent[-1]["text"]
     assert sent[-1]["disable_notification"] is True
     service.set_preferences(tenant, telegram_show_observed_time=False)
     assert connections.send(queued)
-    assert "Checked " not in sent[-1]["text"]
+    assert "Price from" not in sent[-1]["text"]
     # An alert that is sent long after its check says so, whatever was chosen.
     clock[0] += 3600
     assert connections.send(queued)
-    assert "<i>Checked 02.11.2026 15:00</i>" in sent[-1]["text"]
+    assert "<i>Price from 02.11.2026 15:00</i>" in sent[-1]["text"]

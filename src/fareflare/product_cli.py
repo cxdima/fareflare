@@ -64,6 +64,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "worker":
         from fareflare.product_telegram import InboxSink
         from fareflare.public_browser import PublicGoogleFlightsProvider
+        from fareflare.skiplagged import SkiplaggedFares
         from fareflare.webhooks import RoutedSink
         from fareflare.worker import Worker
 
@@ -74,6 +75,7 @@ def main(argv: list[str] | None = None) -> None:
                     service,
                     PublicGoogleFlightsProvider(args.chrome_binary, args.chromedriver),
                     sink,
+                    fares=SkiplaggedFares(),
                 ).tick(max_targets=args.limit, period_seconds=args.period)
             )
         )

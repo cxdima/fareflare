@@ -14,6 +14,7 @@ from fareflare.portal import create_portal
 from fareflare.product_config import ProductConfig
 from fareflare.service import MonitoringService
 from fareflare.site_content import content_document, public_pages, render_document
+from fareflare.sources import GOOGLE
 
 
 @pytest.fixture
@@ -220,25 +221,47 @@ def test_artwork_and_fonts_carry_their_type_without_a_system_type_table(public_s
         assert response.headers["content-type"] == kind
 
 
-def test_pages_written_by_hand_state_the_schedule_the_service_keeps():
-    # These pages are plain text in the web app, so nothing but this test ties their
-    # numbers to the schedule the collector follows.
+def test_every_page_states_the_schedule_the_service_keeps():
     interval, retry = CHECK_INTERVAL_SECONDS // 60, RETRY_SECONDS // 60
-    pages = Path(__file__).parents[1] / "web/src/app/public"
-
-    def text(name):
-        return " ".join((pages / name).read_text().split())
-
-    assert text("landing.component.html").count(f"Checks start at {interval}-minute") == 2
-    assert f"Checks start at {interval}-minute intervals." in text("rule-demo.component.html")
-    assert f"is tried again {retry} minutes later" in text("status.component.html")
-    assert f"checks one flight every {retry} minutes" in text("status.component.html")
-    assert "Accounts take turns" in text("status.component.html")
+    slower = GOOGLE.interval_seconds // 60
+    # Pages written by hand take the numbers from the content document, or leave them out.
+    for page in (Path(__file__).parents[1] / "web/src/app/public").glob("*.html"):
+        assert not re.search(r"\d+[- ]minute", page.read_text()), page.name
+    for config in (ProductConfig(), ProductConfig(min_interval_seconds=1800)):
+        assert content_document(config)["sources"] == config.public()["sources"]
     guides = json.dumps(content_document(ProductConfig.from_env({})))
     assert f"minimum requested interval of {interval} minutes" in guides
     assert guides.count(f"tried again {retry} minutes later") == 4 and "backoff" not in guides
-    assert guides.count(f"checks one flight every {retry} minutes") == 4
+    assert guides.count(f"one of the flights it prices there every {retry} minutes") == 4
+    assert (
+        guides.count(
+            f"A flight priced on Google Flights is checked no more often than every {slower} min"
+        )
+        == 4
+    )
     assert guides.count("Accounts take turns") == 4
+
+
+@pytest.mark.parametrize("searches", [False, True])
+def test_route_searches_are_named_only_where_they_are_on(store, clock, tmp_path, searches):
+    (tmp_path / "index.html").write_text(
+        "<html><head></head><body><app-root></app-root></body></html>"
+    )
+    config = ProductConfig(public_url="https://preview.example.com", search_enabled=searches)
+    app = create_portal(MonitoringService(store, lambda: clock[0]), config, static_dir=tmp_path)
+    with TestClient(app, base_url=config.public_url) as client:
+        checks = client.get("/v1/status").json()["components"][1]
+        named = [
+            client.get("/v1/config").json()["sources"][1]["flights"],
+            checks["sources"][1]["flights"],
+            client.get("/site-content.json").json()["sources"][1]["flights"],
+        ]
+        guide = unescape(client.get("/guides/choosing-a-flight-link").text)
+    kinds = ["round trips", "links with bags", "other currencies"]
+    assert named == [GOOGLE.flights(searches=searches)] * 3
+    assert all(kind in named[0] for kind in kinds)
+    assert ("route searches" in named[0]) is searches
+    assert f"({named[0]})" in guide and ("Route searches are off here" in guide) is not searches
 
 
 def test_content_tracks_config_and_never_executes_brand_text():

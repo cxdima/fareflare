@@ -7,22 +7,24 @@ workspace. See [workspace design verification](UI_REFINEMENT_VERIFICATION.md) fo
 visual review and release evidence, and [Telegram verification](TELEGRAM_VERIFICATION.md)
 for the preceding bot release. Actual Telegram receipt has not been verified.
 
+## Where prices come from
+
+Most one-way flights in US dollars are priced by Skiplagged's search every 5 minutes.
+Round trips, route searches, prices in yen and airlines that Skiplagged does not list
+still depend on Google serving a flight page to an anonymous automated browser. It has
+refused nearly every such check since December 16, 2026. Those checks are retried and
+never stop a flight, but its prices are old while this lasts. See
+[price sources](OPERATIONS.md#price-sources); the
+[status page](https://fareflare.dev/status) shows how the checks at each source are going.
+
 ## Hosted release 2.1.0
 
-Version 2.1.0 is what runs at https://fareflare.dev as of 2026-11-23; the
-[changelog](../CHANGELOG.md) lists what it contains. A flight is checked every 10
-minutes unless a longer interval is chosen, and a check that fails is tried again
-15 minutes later. Both are kept to the worker run: the worker runs once a minute,
-a 10-minute flight is checked by every tenth run. The hosted limits are 100
-monitors per account and 100 shared itineraries, of which about 40 stay on time at
-10-minute intervals. Verification for this release: 1568 backend tests at 94%
-coverage, 138 browser tests, and 60 checks against the live site.
-
-Price checks depend on Google serving a flight page to an anonymous automated
-browser, and it does not always: about one check in ten fails on an ordinary day,
-and there are spells in which most do. Such checks are retried and never stop a
-flight, but prices are older while a spell lasts. The
-[status page](https://fareflare.dev/status) shows the current share.
+Version 2.1.0 went live at https://fareflare.dev on 2026-11-23; the
+[changelog](../CHANGELOG.md) lists what it contains and what came later. It checked a
+flight every 10 minutes unless a longer interval was chosen, and tried a failed check
+again 15 minutes later. The hosted limits are 100 monitors per account and 100 shared
+itineraries. Verification for that release: 1568 backend tests at 94% coverage, 138
+browser tests, and 60 checks against the live site.
 
 ## Public domain release
 
@@ -108,7 +110,7 @@ within that budget; identity, currency, and fare checks still apply. This improv
 handling of page updates without expanding supported flight coverage or raising
 the configured polling frequency.
 
-The hosted configuration allows 100 monitors per account, a 600-second minimum
+The hosted configuration allows 100 monitors per account, a 300-second minimum
 requested interval, and 100 shared collection targets. These limits constrain work;
 they do not guarantee a polling deadline or zero infrastructure cost. See
 [setup](FAREFLARE.md) for exact flight coverage.

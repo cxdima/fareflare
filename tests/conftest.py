@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import boto3
+import httpx
 import pytest
 from hypothesis import settings
 from moto import mock_aws
@@ -33,6 +34,28 @@ def no_local_aws():
             patch.setenv(name, os.devnull)
         for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
             patch.setenv(name, "testing")
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_requests():
+    """A price source, a bot or a webhook that a test gave no transport must not reach
+    the real one. A server the test runs on this computer is not one of those."""
+
+    def local_only(send):
+        def guarded(self, request):
+            if request.url.host in ("127.0.0.1", "localhost"):
+                return send(self, request)
+            raise AssertionError(f"A test sent a real request to {request.url.host}")
+
+        return guarded
+
+    with pytest.MonkeyPatch.context() as patch:
+        for transport, name in (
+            (httpx.HTTPTransport, "handle_request"),
+            (httpx.AsyncHTTPTransport, "handle_async_request"),
+        ):
+            patch.setattr(transport, name, local_only(getattr(transport, name)))
         yield
 
 

@@ -65,7 +65,7 @@ export const templateCatalog = {
     {
       value: 'detailed',
       label: 'Detailed',
-      description: 'Adds the airline, flight length, fare and time of the check.',
+      description: 'Adds the airline, flight length, fare and time of the price.',
       switches: [
         'telegram_show_flight_numbers',
         'telegram_show_times',
@@ -84,7 +84,7 @@ export const templateCatalog = {
   switches: [
     { name: 'telegram_show_flight_numbers', label: 'Flight numbers' },
     { name: 'telegram_show_times', label: 'Departure and arrival times' },
-    { name: 'telegram_show_observed_time', label: 'Time the price was checked' },
+    { name: 'telegram_show_observed_time', label: 'Time of the price' },
     { name: 'telegram_show_fare', label: 'Fare name' },
   ],
   templates: [
@@ -135,7 +135,7 @@ export const templateCatalog = {
     { value: 'one_way', label: 'One-way trip' },
     { value: 'round_trip', label: 'Round trip for two' },
     { value: 'untimed', label: 'Times not known yet' },
-    { value: 'late', label: 'Alert that arrives late' },
+    { value: 'late', label: 'Older price' },
   ],
 };
 /** What POST /v1/preferences/telegram-preview returns for a new low in the compact style. */
@@ -160,6 +160,12 @@ export const messagePreview = {
   silent: false,
   time_zone: 'UTC',
 };
+
+/** Sample words: the server writes the real ones, once for every page. */
+export const priceSources = [
+  { name: 'Skiplagged', flights: 'sample one-way flights', min_interval_seconds: 300 },
+  { name: 'Google Flights', flights: 'sample round trips', min_interval_seconds: 600 },
+];
 
 export async function mock(page: BrowserPage, signedIn = true) {
   const monitors: Record<string, unknown>[] = signedIn ? [structuredClone(monitor)] : [];
@@ -224,6 +230,8 @@ export async function mock(page: BrowserPage, signedIn = true) {
         registration_mode: 'open',
         email_enabled: true,
         limits: { monitors: 3, min_interval_seconds: 600 },
+        sources: priceSources,
+        old_price_seconds: 600,
       });
     const account = () => ({
       id: 'user',
@@ -361,7 +369,11 @@ export async function mock(page: BrowserPage, signedIn = true) {
             reason: 'new_low',
             status: 'dead_letter',
             attempts: 5,
-            observation,
+            observation: {
+              ...observation,
+              fare_note: 'may be Basic',
+              priced_at: observation.observed_at - 2400,
+            },
             webhook_id: 'webhook',
           },
         ],
@@ -385,6 +397,16 @@ export async function mock(page: BrowserPage, signedIn = true) {
             last_run_at: now - 40,
             checks: 96,
             succeeded: 90,
+            sources: [
+              {
+                id: 'skiplagged',
+                name: 'Skiplagged',
+                flights: priceSources[0].flights,
+                status: 'operational',
+                checks: 96,
+                succeeded: 90,
+              },
+            ],
           },
           { id: 'alerts', status: 'operational', reason: null, sent: 2 },
         ],
@@ -526,6 +548,24 @@ export async function mockAdmin(
       target: null,
       detail: { collection_paused: false },
     },
+    {
+      at: now - 9500,
+      action: 'intervals',
+      admin_id: 'acct_admin',
+      admin: 'admin@fareflare.dev',
+      target_id: null,
+      target: null,
+      detail: { interval_seconds: [600, 300], monitors: 3, reason: 'Faster source' },
+    },
+    {
+      at: now - 9600,
+      action: 'disconnect-chrome',
+      admin_id: 'acct_admin',
+      admin: 'admin@fareflare.dev',
+      target_id: null,
+      target: null,
+      detail: { name: 'Office laptop' },
+    },
   ];
   const hours = Array.from({ length: 24 }, (_, index) => ({
     start: now - (23 - index) * 3600,
@@ -534,6 +574,18 @@ export async function mockAdmin(
     failed: index < 3 ? 0 : index === 10 ? 6 : 1,
     alerts_sent: index % 5 === 0 ? 1 : 0,
     status: index < 3 ? 'none' : index === 10 ? 'degraded' : 'operational',
+    sources: {
+      skiplagged: {
+        collected: index < 3 ? 0 : 11,
+        failed: index < 3 || index === 10 ? 0 : 1,
+        status: index < 3 ? 'none' : 'operational',
+      },
+      google: {
+        collected: 0,
+        failed: index === 10 ? 6 : 0,
+        status: index === 10 ? 'major' : 'none',
+      },
+    },
   }));
   await page.route(/\/(?:v1|auth)\//, async (route) => {
     const request = route.request();
@@ -605,7 +657,16 @@ export async function mockAdmin(
           updated_at: now,
           window_hours: 24,
           components: [
-            { id: 'price_checks', status: 'operational', reason: null, last_run_at: now - 50 },
+            {
+              id: 'price_checks',
+              status: 'operational',
+              reason: null,
+              last_run_at: now - 50,
+              sources: [
+                { id: 'skiplagged', name: 'Skiplagged', checks: 251, succeeded: 231 },
+                { id: 'google', name: 'Google Flights', checks: 6, succeeded: 0 },
+              ],
+            },
           ],
           hours,
         },
@@ -725,8 +786,9 @@ export async function mockAdmin(
           {
             id: 'target-1',
             state: 'collecting',
+            source: 'skiplagged',
             target: monitor.target,
-            latest: observation,
+            latest: { ...observation, fare_note: 'may be Basic' },
             failures: 0,
             last_error: null,
             next_check_at: now + 600,

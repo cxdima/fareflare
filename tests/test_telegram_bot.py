@@ -11,8 +11,8 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import pytest
 
 from fareflare.accounts import Accounts
-from fareflare.contracts import QuoteEvidence, Reading, SliceTimes
-from fareflare.links import ItineraryMessage
+from fareflare.contracts import MAY_BE_BASIC, QuoteEvidence, Reading, SliceTimes
+from fareflare.links import ItineraryMessage, import_link, itinerary_link
 from fareflare.product_config import ProductConfig
 from fareflare.refusals import REASONS, RefusalLog, refusal_report
 from fareflare.store import Document
@@ -99,18 +99,75 @@ def test_add_requires_confirmation_and_replay_never_duplicates(
     _, tenant, _ = native_bot
     preview = _call(native_bot, flight_url)
     assert "UA 414" in preview.text and "Economy" in preview.text and "1 adult" in preview.text
-    assert "Checks requested every 10 min." in preview.text
+    assert "Checks requested every 5 min." in preview.text
     assert service.monitors_page(tenant)["active_count"] == 0
     token = _token(preview, "Start watching")
     added = _call(native_bot, callback=token)
     assert "Flight added" in added.text and "Waiting for the first price check" in added.text
     assert service.monitors_page(tenant)["active_count"] == 1
-    assert service.monitors_page(tenant)["items"][0]["interval_seconds"] == 600
+    assert service.monitors_page(tenant)["items"][0]["interval_seconds"] == 300
     assert "already applied" in _call(native_bot, callback=token).text
     assert service.monitors_page(tenant)["active_count"] == 1
     action = store.get("telegram-action:" + hashlib.sha256(token[3:].encode()).hexdigest())
     assert action.data["used"] is True
     assert token[3:] not in json.dumps(action.data)
+
+
+def test_a_flight_google_prices_is_offered_at_the_interval_it_gets(native_bot, flight_url):
+    assert "Checks requested every 5 min." in _call(native_bot, flight_url).text
+    in_yen = _call(native_bot, itinerary_link(import_link(flight_url)["segments"], currency="JPY"))
+    assert "Currency: JPY" in in_yen.text
+    assert "Checks requested every 10 min." in in_yen.text
+
+
+def test_a_price_that_may_be_for_a_basic_fare_says_so_wherever_it_is_shown(
+    native_bot, service, flight_url, clock
+):
+    monitor = service.create_monitor(native_bot[1], flight_url, "basic-fares")
+
+    def record(amount, note):
+        reading = Reading(
+            monitor["target_id"], amount, "USD", clock[0], "test-fixture", fare_note=note
+        )
+        service.record(reading, f"run-{clock[0]}")
+        service.process_events()
+        clock[0] += 300
+
+    record(24200, None)
+    assert "Basic" not in _call(native_bot, "/flights").text
+    record(19900, MAY_BE_BASIC)
+    record(19200, MAY_BE_BASIC)
+    listing = _call(native_bot, "/flights").text
+    assert "$192* 🔥 at the low" in listing and listing.split("\n")[-1].endswith(
+        " · * may be Basic"
+    )
+    detail = _detail(native_bot, monitor)
+    assert "Fare: may be Basic" in detail.text
+    prices = _press(native_bot, detail, "Recent prices").text
+    assert prices.count("may be Basic") == 2 and "$192 · may be Basic · " in prices
+    # The regular fare is in the list too, so no one price is the lowest of its kind.
+    assert "Lowest of these" not in prices
+
+
+def test_a_flight_says_when_its_price_is_older_than_its_check(
+    native_bot, service, flight_url, clock
+):
+    monitor = service.create_monitor(native_bot[1], flight_url, "older-price")
+    for age, told in ((3600, True), (599, False)):
+        reading = Reading(
+            monitor["target_id"], 19200, "USD", clock[0], "test-fixture", priced_at=clock[0] - age
+        )
+        service.record(reading, f"run-{age}")
+        detail = _detail(native_bot, monitor)
+        assert (" UTC · price from 11/02/2026 8:00 PM UTC\n" in detail.text) is told
+        assert detail.text.count("price from") == told
+        clock[0] += 300
+    # The list of its prices says so too, beside that one alone.
+    prices = _press(native_bot, detail, "Recent prices").text.split("\n")
+    assert [line.split(" · ")[1:] for line in prices if line.startswith("$192")] == [
+        ["11/02/2026 9:05 PM UTC"],
+        ["11/02/2026 9:00 PM UTC", "price from 11/02/2026 8:00 PM UTC"],
+    ]
 
 
 def test_cancel_and_replaced_preview_invalidate_prior_confirmation(native_bot, service, flight_url):
@@ -372,8 +429,10 @@ def test_pause_resume_and_stop_confirmations_use_shared_service(native_bot, serv
     monitor = service.create_monitor(native_bot[1], flight_url, "control-flight")
     detail = _detail(native_bot, monitor)
     unused_old_pause = _detail(native_bot, monitor)
+    assert "Waiting for the first price check." in detail.text
     paused = _press(native_bot, detail, "Pause watching")
     assert service.get_monitor(native_bot[1], monitor["id"])["status"] == "paused"
+    assert "No price yet." in paused.text and "Waiting for" not in paused.text
     resumed = _press(native_bot, paused, "Resume watching")
     assert service.get_monitor(native_bot[1], monitor["id"])["status"] == "pending"
     assert "no longer current" in _press(native_bot, unused_old_pause, "Pause watching").text
@@ -417,7 +476,7 @@ def test_settings_keep_localization_and_explicit_actions_are_single_use(native_b
         "✓ Detailed",
         "✓ Flight numbers",
         "✓ Departure and arrival times",
-        "✓ Time the price was checked",
+        "✓ Time of the price",
         "✓ Fare name",
     ]
     prefs = service.preferences(tenant)

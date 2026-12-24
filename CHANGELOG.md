@@ -8,6 +8,28 @@ Notable changes to Fareflare. The format follows
 
 ### Added
 
+- **Prices from Skiplagged's search.** Nonstop one-way flights in US dollars are priced
+  by the free search that [Skiplagged offers to programs](https://skiplagged.github.io/mcp/),
+  every 5 minutes and without a browser. They keep getting prices while Google refuses
+  automated browsers, as it has done since December 16, 2026. Google Flights prices the
+  rest: round trips, route searches, and flights Skiplagged does not list, such as
+  Southwest's. The admin panel names the source of each flight, and
+  `fareflare.cli quote --source` asks one of them about a link.
+- **A price that may be for a Basic fare says so.** Skiplagged gives a flight's cheapest
+  economy ticket. When the link leaves Basic fares out, alerts in any wording, the flight
+  list, the dashboard and exports say `may be Basic` (`observation.fare_note` in the API and
+  webhooks, `{fare_note}` in message templates). Such prices are compared only with each
+  other and have a low of their own, so a cheaper kind of ticket is never announced as a
+  price drop. `low_since` in the API says when the low shown began.
+- **How old a price is.** A source can answer a check with a price it read earlier. When
+  that was ten minutes or more before the check, the flight and its price history show both
+  times and an alert says `Price from` with the time the price was read
+  (`observation.priced_at`). The CSV export has it for every price, as `priced_at_utc`.
+- **Each price source has its own state.** The status page, the admin overview and
+  `GET /v1/status` count the checks at Skiplagged and at Google Flights separately, and the
+  headline names the one in trouble: one that answers does not hide one that does not.
+- **Change how often many flights are checked** with
+  `python -m fareflare.admin_cli change-interval OLD NEW`, recorded in the admin audit log.
 - **Release and link tooling for maintainers.** The production release runs from
   versioned scripts in `scripts/release/`: build, image check, push (skipping images
   production already runs, writing the deployment's image values only after every push
@@ -30,6 +52,11 @@ Notable changes to Fareflare. The format follows
 
 ### Changed
 
+- **The shortest check interval is 5 minutes**, and the default. A flight priced on Google
+  Flights is checked no more often than every ten minutes, which the dashboard says where the
+  interval is chosen. A monitor's `interval_seconds` is the one that applies to it.
+- **The Detailed message style ends with the time of the price** (`Price from …`) in place
+  of the time of the check (`Checked …`).
 - **A flight has one identity and one address however its link was found.** For chosen
   flights, Fareflare keeps what decides the price (the flights, passengers, cabin,
   bags, Basic fares, currency and location) and opens Google Flights from those alone.
@@ -110,6 +137,16 @@ Notable changes to Fareflare. The format follows
 
 ### Upgrade notes
 
+- Flights added before this release keep the interval they were created with (10 minutes
+  unless another was chosen). To check them every 5 minutes, run
+  `python -m fareflare.admin_cli --table <name> change-interval 600 300 --as <admin> --reason "<why>"`.
+  Run it with `300 600` before rolling back to an earlier release, which would open Google
+  Flights for them every 5 minutes.
+- The worker needs outbound HTTPS to `mcp.skiplagged.com`. Read
+  [what its prices are and whose terms apply](docs/OPERATIONS.md#price-sources) before
+  running it.
+- The first price from Skiplagged for a flight whose link leaves Basic fares out starts
+  a low of its own, and a new-low alert announces it as `Now tracking`.
 - **Stored flights move to their new identity once, during the release**, with
   `python -m fareflare.reidentify` while price checks are paused: until then, every
   check of a moved flight fails as a changed itinerary. A stored link the new rules

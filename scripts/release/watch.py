@@ -20,7 +20,7 @@ from itertools import pairwise
 
 from production import prices_since, targets
 
-from fareflare.contracts import CHECK_INTERVAL_SECONDS, RETRY_SECONDS
+from fareflare.sources import source_of
 
 
 def clock(seconds: float) -> str:
@@ -58,12 +58,15 @@ while True:
         break
     time.sleep(30)
 
-print(f"--- since {clock(since)}; interval {CHECK_INTERVAL_SECONDS}s, retry {RETRY_SECONDS}s")
+print(f"--- since {clock(since)}")
 for document in collecting:
     name = document.key[7:15]
     seen = sorted(prices.get(name, []))
+    source = source_of(document.data)
     print(
-        f"{name} new_prices={len(seen)} first_after={seen[0] - since if seen else None}s "
+        f"{name} source={source.name} interval={document.data.get('interval_seconds')}s "
+        f"retry={source.retry_seconds}s "
+        f"new_prices={len(seen)} first_after={seen[0] - since if seen else None}s "
         f"gaps={[later - earlier for earlier, later in pairwise(seen)]} "
         f"failures={failures[name]} error={document.data.get('last_error')}"
     )

@@ -104,15 +104,27 @@ expect(
     config,
 )
 expect(
-    "config: the shortest check interval is ten minutes",
-    config["limits"]["min_interval_seconds"] == 600,
+    "config: the shortest check interval is five minutes",
+    config["limits"]["min_interval_seconds"] == 300,
     config.get("limits"),
+)
+expect(
+    "config: names where prices come from",
+    [item["name"] for item in config.get("sources", [])] == ["Skiplagged", "Google Flights"],
+    config.get("sources"),
+)
+status, _, report, _ = call("GET", "/v1/status")
+checks = [item for item in report["components"] if item["id"] == "price_checks"] if report else []
+expect(
+    "status: each price source has its own state",
+    status == 200 and [item["id"] for item in checks[0]["sources"]] == ["skiplagged", "google"],
+    f"{status} {checks}",
 )
 status, _, content, _ = call("GET", "/site-content.json")
 guides = json.dumps(content) if status == 200 else ""
 expect(
-    "guides state the ten-minute interval and the fixed 15-minute retry",
-    "interval of 10 minutes" in guides
+    "guides state the five-minute interval and the fixed 15-minute retry",
+    "interval of 5 minutes" in guides
     and "tried again 15 minutes later" in guides
     and "backoff" not in guides,
     status,
@@ -214,7 +226,7 @@ try:
         status == 200
         and len(body["switches"]) == 4
         and [item["value"] for item in body["samples"]]
-        == ["one_way", "round_trip", "untimed", "late"]
+        == ["one_way", "round_trip", "untimed", "noted", "late"]
         and body["previews"][-1]["value"] == "flight_list",
         status,
     )
@@ -244,8 +256,14 @@ try:
     )
     status, _, body, _ = call("POST", "/v1/preferences/telegram-preview?sample=late", {}, csrf)
     expect(
-        "a late alert says when its price was checked",
-        status == 200 and body["text"].split("\n")[-1].startswith("Checked "),
+        "an alert with an older price says when it was read",
+        status == 200 and body["text"].split("\n")[-1].startswith("Price from "),
+        f"{status} {body.get('text') if body else ''}",
+    )
+    status, _, body, _ = call("POST", "/v1/preferences/telegram-preview?sample=noted", {}, csrf)
+    expect(
+        "a price that may be for a Basic fare says so",
+        status == 200 and "$191 \u00b7 may be Basic" in body["text"],
         f"{status} {body.get('text') if body else ''}",
     )
     status, _, body, _ = call(

@@ -5,6 +5,9 @@ import pytest
 
 from fareflare.refusals import LinkRefused
 from fareflare.service import (
+    BLOCKED,
+    COLLECTING,
+    IDLE,
     CapacityReached,
     MonitoringService,
     NotFound,
@@ -20,20 +23,20 @@ def observe(service, monitor, clock, amount=50000, run="first"):
     )
 
 
-def test_a_flight_is_checked_every_ten_minutes_unless_its_request_says_otherwise(
+def test_a_flight_is_checked_every_five_minutes_unless_its_request_says_otherwise(
     service, flight_url, clock
 ):
     monitor = service.create_monitor("alice", flight_url, "default-interval")
-    assert monitor["interval_seconds"] == service.default_interval_seconds == 600
+    assert monitor["interval_seconds"] == service.default_interval_seconds == 300
     provider = Mock()
     provider.collect.side_effect = lambda target: Reading(
         monitor["target_id"], 30000, "USD", clock[0], "test-fixture"
     )
     assert service.collect_due(provider)["collected"] == 1
     target = service.store.get("target:" + monitor["target_id"])
-    assert target.due == clock[0] + 600
-    # Not checked again a second early, and checked when the ten minutes are up.
-    clock[0] += 599
+    assert target.due == clock[0] + 300
+    # Not checked again a second early, and checked when the five minutes are up.
+    clock[0] += 299
     assert service.collect_due(provider) == {"collected": 0, "failed": 0, "skipped": 0}
     clock[0] += 1
     assert service.collect_due(provider)["collected"] == 1
@@ -89,8 +92,65 @@ def test_idempotent_creation_and_conflicting_reuse(service, flight_url):
     first = service.create_monitor("alice", flight_url, "request-one")
     assert service.create_monitor("alice", flight_url, "request-one")["id"] == first["id"]
     with pytest.raises(Conflict):
-        service.create_monitor("alice", flight_url, "request-one", interval_seconds=300)
+        service.create_monitor("alice", flight_url, "request-one", interval_seconds=900)
     assert service.store.get("tenant:alice").data["monitors"] == 1
+
+
+def test_a_request_without_an_interval_is_recognized_after_the_default_changed(service, flight_url):
+    # As the version before wrote it down, when leaving the interval out meant ten minutes.
+    before = service.create_monitor("alice", flight_url, "request-one", interval_seconds=600)
+    retried = service.create_monitor("alice", flight_url, "request-one")
+    assert retried["id"] == before["id"]
+    assert service.store.get("tenant:alice").data["monitors"] == 1
+
+
+def test_a_request_without_an_interval_is_recognized_where_the_shortest_is_longer(
+    service, flight_url
+):
+    # Its default was, and is, the shortest interval this installation offers.
+    service.min_interval_seconds = 900
+    before = service.create_monitor("alice", flight_url, "request-one", interval_seconds=900)
+    retried = service.create_monitor("alice", flight_url, "request-one")
+    assert retried["id"] == before["id"] and retried["interval_seconds"] == 900
+
+
+@pytest.mark.parametrize("partition", [COLLECTING, BLOCKED, IDLE])
+def test_every_monitor_with_an_interval_is_found_however_its_flight_is_doing(
+    service, flight_url, partition
+):
+    ten = service.create_monitor("alice", flight_url, "ten-minutes", interval_seconds=600)
+    service.create_monitor("bob", flight_url, "half-an-hour", interval_seconds=1800)
+    paused = service.create_monitor("carol", flight_url, "paused-flight", interval_seconds=600)
+    stopped = service.create_monitor("dave", flight_url, "stopped-flight", interval_seconds=600)
+    service.set_status("carol", paused["id"], "paused")
+    service.set_status("dave", stopped["id"], "cancelled")
+    target = service.store.get("target:" + ten["target_id"])
+    service.store.commit([target.update(target.data, partition=partition)])
+    found = service.monitors_checked_every(600)
+    assert sorted(found) == sorted([ten["id"], paused["id"]])
+    assert all(service.change_interval(monitor, 600, 300) for monitor in found)
+    # The next check stays when it is.
+    assert service.store.get(target.key).due == target.due
+    assert service.monitors_checked_every(600) == []
+    # One that has another interval by now is left as it is.
+    assert not service.change_interval(ten["id"], 600, 1800)
+    assert service.get_monitor("alice", ten["id"])["interval_seconds"] == 300
+
+
+def test_changing_an_interval_keeps_what_happens_to_a_monitor_meanwhile(service, flight_url):
+    monitor = service.create_monitor("alice", flight_url, "ten-minutes", interval_seconds=600)
+    commit, raced = service.store.commit, []
+
+    def race(documents):
+        if not raced:
+            raced.append(True)
+            service.set_status("alice", monitor["id"], "paused")
+        commit(documents)
+
+    service.store.commit = race
+    assert service.change_interval(monitor["id"], 600, 300)
+    view = service.get_monitor("alice", monitor["id"])
+    assert (view["status"], view["interval_seconds"]) == ("paused", 300)
 
 
 def test_atomic_observation_and_durable_delivery_retry(service, flight_url, clock):

@@ -207,7 +207,7 @@ def test_detailed_keeps_optional_details_together_and_tells_time_in_the_reader_z
     message = alert_message(delivery(flight_url), prefs)
     assert message.text.split("\n")[2:] == [
         "United · Economy · Total for 2 adults",
-        "Checked 11/06/2026 13:30",
+        "Price from 11/06/2026 13:30",
     ]
     assert ParsedMessage(message.html).text == message.text
 

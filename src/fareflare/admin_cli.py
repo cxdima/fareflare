@@ -9,8 +9,8 @@ admin role out of reach of anyone who only has a browser.
     python -m fareflare.admin_cli --table gfpt-next-production pause-checks \
         --as admin@fareflare.dev --reason "Release: moving flights to new identities"
 
-Pausing and resuming price checks is the same switch as in the admin panel, recorded
-in the same audit log with who changed it and why.
+Pausing and resuming price checks is the same switch as in the admin panel. It and
+``change-interval`` are recorded in the panel's audit log, with who did it and why.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from fareflare.accounts import Accounts
 from fareflare.admin import Admin
 from fareflare.product_config import ProductConfig
 from fareflare.service import MonitoringService
-from fareflare.store import DynamoStore, SQLiteStore, Store
+from fareflare.store import Conflict, DynamoStore, SQLiteStore, Store
 
 
 def _store(args: argparse.Namespace) -> Store:
@@ -80,11 +80,20 @@ def main(argv: list[str] | None = None) -> int:
         switch = sub.add_parser(command, help=purpose + ", recording who and why")
         switch.add_argument("--as", dest="admin", required=True, help="Your admin sign-in name")
         switch.add_argument("--reason", required=True)
+    interval = sub.add_parser(
+        "change-interval",
+        help="Check the flights checked every OLD seconds every NEW ones, recording who and why",
+    )
+    interval.add_argument("old", type=int, metavar="OLD")
+    interval.add_argument("new", type=int, metavar="NEW")
+    interval.add_argument("--as", dest="admin", required=True, help="Your admin sign-in name")
+    interval.add_argument("--reason", required=True)
     args = parser.parse_args(argv)
 
     store = _store(args)
-    accounts = Accounts(store, ProductConfig())
     try:
+        config = ProductConfig.from_env()
+        accounts = Accounts(store, config)
         if args.command == "bootstrap":
             password = args.temporary_password or secrets.token_urlsafe(9)
             result = accounts.create_admin(
@@ -110,22 +119,25 @@ def main(argv: list[str] | None = None) -> int:
             if not args.temporary_password:
                 print(f"Temporary password: {password}")
             print(f"Every browser was signed out. Sign in before {_when(result['expires_at'])}.")
-        elif args.command in ("pause-checks", "resume-checks"):
-            if not args.reason.strip():
+        elif args.command in ("pause-checks", "resume-checks", "change-interval"):
+            if not (reason := args.reason.strip()):
                 raise ValueError("Say why, for the audit log")
-            switches = Admin(store, accounts, MonitoringService(store)).set_switches(
-                accounts.admin_named(args.admin),
-                {"collection_paused": args.command == "pause-checks"},
-                reason=args.reason.strip(),
-                # The account the process runs as, not $USER, which anyone can set.
-                context={"via": "command line", "os_user": pwd.getpwuid(os.getuid()).pw_name},
-            )
-            print(
-                "Price checks are " + ("paused." if switches["collection_paused"] else "running.")
-            )
+            service = MonitoringService(store, min_interval_seconds=config.min_interval_seconds)
+            panel = Admin(store, accounts, service)
+            admin = accounts.admin_named(args.admin)
+            # The account the process runs as, not $USER, which anyone can set.
+            context = {"via": "command line", "os_user": pwd.getpwuid(os.getuid()).pw_name}
+            if args.command == "change-interval":
+                changed = panel.change_intervals(admin, args.old, args.new, reason, context)
+                print(f"Monitors changed from {args.old} to {args.new} seconds: {changed}.")
+            else:
+                pause = {"collection_paused": args.command == "pause-checks"}
+                switches = panel.set_switches(admin, pause, reason, context)
+                state = "paused" if switches["collection_paused"] else "running"
+                print(f"Price checks are {state}.")
         else:
             print(json.dumps(accounts.admins(), indent=2))
-    except ValueError as error:
+    except (ValueError, Conflict) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     return 0

@@ -8,8 +8,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from fareflare.contracts import CHECK_INTERVAL_SECONDS
+from fareflare.contracts import (
+    CHECK_INTERVAL_SECONDS,
+    LONGEST_INTERVAL_SECONDS,
+    OLD_PRICE_SECONDS,
+)
 from fareflare.limits import FLIGHTS, ROUTE_SEARCHES, supported
+from fareflare.sources import SOURCES
 
 
 @dataclass(frozen=True)
@@ -37,9 +42,10 @@ class ProductConfig:
             raise ValueError("Billing is unavailable; keep FAREFLARE_BILLING_ENABLED=false")
         if type(self.search_enabled) is not bool:
             raise ValueError("search_enabled must be a boolean")
+        intervals = (CHECK_INTERVAL_SECONDS, LONGEST_INTERVAL_SECONDS)
         for name, value, low, high in (
             ("monitor_limit", self.monitor_limit, 1, 100),
-            ("min_interval_seconds", self.min_interval_seconds, 300, 86400),
+            ("min_interval_seconds", self.min_interval_seconds, *intervals),
             ("global_target_limit", self.global_target_limit, 1, 1000),
         ):
             if type(value) is not int or not low <= value <= high:
@@ -110,4 +116,14 @@ class ProductConfig:
                 "min_interval_seconds": self.min_interval_seconds,
                 "global_targets": self.global_target_limit,
             },
+            "sources": [
+                {
+                    "name": source.label,
+                    "flights": source.flights(searches=self.search_enabled),
+                    "min_interval_seconds": max(self.min_interval_seconds, source.interval_seconds),
+                }
+                for source in SOURCES
+            ],
+            # From this age on, a price is shown with the time it was read.
+            "old_price_seconds": OLD_PRICE_SECONDS,
         }

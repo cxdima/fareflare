@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import random
 import re
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -19,12 +20,15 @@ from fareflare.collection_limits import (
     note_refusal,
     outage,
     outage_turns,
+    pause,
+    pauses,
     price_recorded,
     reserve_probe,
 )
 from fareflare.contracts import (
     CHECK_INTERVAL_SECONDS,
-    RETRY_SECONDS,
+    FARE_NOTES,
+    LONGEST_INTERVAL_SECONDS,
     CollectionFailure,
     DeliverySink,
     ObservedOffer,
@@ -33,6 +37,7 @@ from fareflare.contracts import (
     Reading,
     RetryAwareProvider,
     SliceTimes,
+    read_at,
 )
 from fareflare.domain import AlertPolicy, evaluate
 from fareflare.failures import describe_failure
@@ -40,6 +45,16 @@ from fareflare.links import import_link
 from fareflare.outbox import DeliveryOutbox
 from fareflare.preferences import merge_preferences, stored_preferences
 from fareflare.refusals import LinkRefused, RefusalLog
+from fareflare.sources import (
+    ASK_AGAIN_AT,
+    ASK_AGAIN_SECONDS,
+    GOOGLE,
+    SKIPLAGGED,
+    Source,
+    left_to_google,
+    source_of,
+    takes,
+)
 from fareflare.store import Conflict, Document, Store
 from fareflare.switches import switches
 from fareflare.webhooks import WebhookRegistry, WebhookTransport
@@ -101,6 +116,11 @@ def receives_alerts(
     return active
 
 
+# A create request that names no interval is written down with this one, or a longer one if
+# that is the shortest offered. It was the default when requests began to be written down.
+UNNAMED_INTERVAL_SECONDS = 600
+
+
 def request_hash(
     target_id: str, policy: dict, interval_seconds: int, webhook_id: str | None
 ) -> str:
@@ -110,6 +130,32 @@ def request_hash(
     if webhook_id is not None:
         payload.append(webhook_id)
     return _digest(json.dumps(payload, sort_keys=True))
+
+
+def _interval(monitor: dict, flight: dict) -> int:
+    """How often a monitor's flight is checked: as often as it asks for, or as its source
+    allows when that is less."""
+    return max(monitor["interval_seconds"], source_of(flight).interval_seconds)
+
+
+def _prices_so_far(monitor: dict, note: str | None) -> dict:
+    """What a monitor remembers of its prices of one kind: those with this fare note, or
+    those with none.
+
+    A ticket that may be Basic costs less than one that is not, and that is no price
+    drop. Each kind has its own low, so a flight that moves between sources is never
+    announced as if its price had moved.
+    """
+    if note is None:
+        return monitor.get("rule_state", {})
+    return monitor.get("noted_rule_states", {}).get(note, {})
+
+
+def _remember(monitor: dict, note: str | None, state: dict) -> dict:
+    """The monitor's fields that ``_prices_so_far`` reads back, with one kind's updated."""
+    if note is None:
+        return {"rule_state": state}
+    return {"noted_rule_states": {**monitor.get("noted_rule_states", {}), note: state}}
 
 
 @dataclass(frozen=True)
@@ -140,7 +186,7 @@ class MonitoringService:
         refusals: RefusalLog | None = None,
         webhook_transport: WebhookTransport | None = None,
         monitor_limit: int = 100,
-        min_interval_seconds: int = 300,
+        min_interval_seconds: int = CHECK_INTERVAL_SECONDS,
         global_target_limit: int | None = None,
     ):
         self.store, self.clock = store, clock
@@ -150,9 +196,10 @@ class MonitoringService:
         # Built at startup on the real store: a copy of this service whose store is
         # fenced for one request still counts its refusals outside that request.
         self.refusals = refusals
+        intervals = range(CHECK_INTERVAL_SECONDS, LONGEST_INTERVAL_SECONDS + 1)
         if (
             not 1 <= monitor_limit <= 100
-            or not 300 <= min_interval_seconds <= 86400
+            or min_interval_seconds not in intervals
             or (global_target_limit is not None and not 1 <= global_target_limit <= 1000)
         ):
             raise ValueError("Invalid development capacity limits")
@@ -166,6 +213,16 @@ class MonitoringService:
     def default_interval_seconds(self) -> int:
         """The interval of a flight whose request names none."""
         return max(CHECK_INTERVAL_SECONDS, self.min_interval_seconds)
+
+    @property
+    def interval_range(self) -> str:
+        return f"{self.min_interval_seconds}–{LONGEST_INTERVAL_SECONDS}"
+
+    def allows_interval(self, seconds: int) -> bool:
+        return (
+            type(seconds) is int
+            and self.min_interval_seconds <= seconds <= LONGEST_INTERVAL_SECONDS
+        )
 
     def accept_link(self, url: str) -> dict:
         """The target a link names, if Fareflare can watch it; otherwise LinkRefused.
@@ -220,14 +277,14 @@ class MonitoringService:
             raise ValueError("Provide an 8–128 character idempotency key")
         if interval_seconds is None:
             interval_seconds = self.default_interval_seconds
-        if (
-            type(interval_seconds) is not int
-            or not self.min_interval_seconds <= interval_seconds <= 86400
-        ):
-            raise ValueError(f"Check interval must be {self.min_interval_seconds}–86400 seconds")
+            asked_interval = max(UNNAMED_INTERVAL_SECONDS, self.min_interval_seconds)
+        else:
+            asked_interval = interval_seconds
+        if not self.allows_interval(interval_seconds):
+            raise ValueError(f"Check interval must be {self.interval_range} seconds")
         target = self.accept_link(url)
         policy = policy or AlertPolicy()
-        payload_hash = request_hash(target["id"], asdict(policy), interval_seconds, webhook_id)
+        payload_hash = request_hash(target["id"], asdict(policy), asked_interval, webhook_id)
         request_id = "request:" + _digest(tenant + ":" + request_key)
         for _ in range(5):
             existing = self.store.get(request_id)
@@ -331,30 +388,38 @@ class MonitoringService:
         return doc
 
     def get_monitor(self, tenant: str, monitor_id: str) -> dict:
-        return self._monitor_view(tenant, monitor_id, collection_limit(self.store).due)
+        return self._monitor_view(tenant, monitor_id, pauses(self.store))
 
-    def _monitor_view(self, tenant: str, monitor_id: str, resume_at: int) -> dict:
+    def _monitor_view(self, tenant: str, monitor_id: str, resume_at: dict[str, int]) -> dict:
         monitor = self._monitor(tenant, monitor_id).data
         target = self.store.get("target:" + monitor["target_id"])
         assert target is not None
+        source = source_of(target.data)
+        interval_seconds = _interval(monitor, target.data)
+        latest = target.data.get("latest")
+        # The flight's latest price can be of a kind this monitor has not recorded yet:
+        # it was paused, or another watcher's check is newer.
+        so_far = _prices_so_far(monitor, latest.get("fare_note") if latest else None)
         return {
             **monitor,
+            "interval_seconds": interval_seconds,
             "target": target.data["spec"],
-            "latest": target.data.get("latest"),
-            # The lowest price this monitor has recorded since it started.
-            "low_minor": monitor.get("rule_state", {}).get("low_minor"),
+            "latest": latest,
+            # The lowest price of the latest one's kind this monitor has recorded, and since
+            # when. States from before there were two kinds go back to the start.
+            "low_minor": so_far.get("low_minor"),
+            "low_since": so_far.get("since", monitor["created_at"]) if so_far else None,
             "last_error": target.data.get("last_error"),
             "collection_failures": target.data.get("failures", 0),
             "next_check_at": None
             if target.partition in (BLOCKED, EXPIRED)
-            else max(target.due, resume_at),
+            else max(target.due, resume_at[source.name]),
             "collection_status": "blocked"
             if target.partition == BLOCKED
             else "retrying"
             if target.data.get("last_error")
             else "ready",
-            "stale": not target.data.get("latest")
-            or self._now() - target.data["latest"]["observed_at"] > monitor["interval_seconds"] * 2,
+            "stale": not latest or self._now() - latest["observed_at"] > interval_seconds * 2,
         }
 
     def _monitor_documents(self, tenant: str) -> list[Document]:
@@ -374,13 +439,36 @@ class MonitoringService:
         read in full; the status is then checked again on that fresh copy.
         """
         archived = ("cancelled", "expired")
-        resume_at = collection_limit(self.store).due
+        resume_at = pauses(self.store)
         monitors = (
             self._monitor_view(tenant, d.data["id"], resume_at)
             for d in self._monitor_documents(tenant)
             if d.data["status"] not in archived
         )
         return [monitor for monitor in monitors if monitor["status"] not in archived]
+
+    def monitors_checked_every(self, seconds: int) -> list[str]:
+        """The monitors with this interval that watch a flight or have paused it."""
+        subscribed = [
+            identifier
+            for partition in (COLLECTING, BLOCKED, IDLE)
+            for target in self.store.query(partition)
+            for identifier in target.data.get("subscribers", [])
+        ]
+        found = (self.store.get("monitor:" + identifier) for identifier in subscribed)
+        return [m.data["id"] for m in found if m and m.data["interval_seconds"] == seconds]
+
+    def change_interval(self, monitor_id: str, old: int, new: int) -> bool:
+        """Give a monitor another interval, unless it no longer has the old one. Its flight's
+        next check stays when it is; the one after it follows the new interval."""
+        for _ in range(5):
+            monitor = self.store.get("monitor:" + monitor_id)
+            if monitor is None or monitor.data["interval_seconds"] != old:
+                return False
+            with suppress(Conflict):
+                self.store.commit([monitor.update({**monitor.data, "interval_seconds": new})])
+                return True
+        raise Conflict("A monitor kept changing; run this again for the rest")
 
     def set_status(self, tenant: str, monitor_id: str, status: str) -> dict:
         if status not in ("paused", "active", "cancelled"):
@@ -466,6 +554,10 @@ class MonitoringService:
 
         ``started`` is when the run that made this check began: the next check is
         counted from it. A reading recorded outside a run counts from now.
+
+        Returns whether the reading is new. A source can answer with a price it read
+        before the one already recorded: that completes the check, and the later price
+        stays the latest.
         """
         if (
             type(reading.amount_minor) is not int
@@ -473,6 +565,7 @@ class MonitoringService:
             or type(reading.observed_at) is not int
             or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", reading.source)
             or reading.price_basis not in ("unspecified", "total")
+            or (reading.fare_note is not None and reading.fare_note not in FARE_NOTES)
             or (
                 reading.fare_name is not None
                 and (
@@ -481,6 +574,13 @@ class MonitoringService:
             )
             or reading.observed_at > self._now() + 60
             or reading.observed_at < 0
+            or (
+                reading.priced_at is not None
+                and (
+                    type(reading.priced_at) is not int
+                    or not 0 <= reading.priced_at <= reading.observed_at
+                )
+            )
             or not 1 <= len(run_id) <= 128
         ):
             raise ValueError("Invalid price observation")
@@ -511,18 +611,42 @@ class MonitoringService:
             lease_token is not None and target.data.get("lease_until", 0) <= self._now()
         ):
             raise Conflict("Collector lease was superseded")
-        if target.data.get("latest", {}).get("observed_at", -1) >= reading.observed_at:
+        latest = target.data.get("latest")
+        if latest and latest["observed_at"] >= reading.observed_at:
             raise ValueError("Observation must be newer than the last successful observation")
-        sequence = target.data["sequence"] + 1
         data = {
             **target.data,
-            "latest": observation,
-            "sequence": sequence,
             "failures": 0,
             "last_error": None,
             "lease_token": None,
             "lease_until": 0,
         }
+        if reading.source == SKIPLAGGED.name:
+            data.pop(ASK_AGAIN_AT, None)
+        writes = []
+        if latest and read_at(observation) < read_at(latest):
+            data["latest"] = {
+                **latest,
+                "observed_at": reading.observed_at,
+                "priced_at": read_at(latest),
+            }
+        else:
+            data.update(latest=observation, sequence=target.data["sequence"] + 1)
+            writes = [
+                Document(
+                    "observation:" + event_id,
+                    "history:" + reading.target_id,
+                    observation,
+                    due=reading.observed_at,
+                    expires_at=self._now() + 365 * 86400,
+                ),
+                Document(
+                    "event:" + event_id,
+                    "events_pending",
+                    {"id": event_id, "sequence": data["sequence"], "observation": observation},
+                    due=reading.observed_at,
+                ),
+            ]
         # A single price during a long outage is useful immediately, but does
         # not yet mean checks are reliable. Leave the incident open until the
         # next success in a row. A manual restart already cleared the failures.
@@ -536,26 +660,9 @@ class MonitoringService:
                 watchers = [m for m in watchers if m.data["id"] in warned]
             recovered = self._collection_notices(watchers, "collection_recovered", None, 0, run_id)
         counted_from = self._now() if started is None else started
-        self.store.commit(
-            [
-                target.update(data, due=counted_from + data["interval_seconds"]),
-                Document(
-                    "observation:" + event_id,
-                    "history:" + reading.target_id,
-                    observation,
-                    due=reading.observed_at,
-                    expires_at=self._now() + 365 * 86400,
-                ),
-                Document(
-                    "event:" + event_id,
-                    "events_pending",
-                    {"id": event_id, "sequence": sequence, "observation": observation},
-                    due=reading.observed_at,
-                ),
-                *recovered,
-            ]
-        )
-        return True
+        checked = target.update(data, due=counted_from + data["interval_seconds"])
+        self.store.commit([checked, *writes, *recovered])
+        return bool(writes)
 
     def failed(
         self,
@@ -804,10 +911,15 @@ class MonitoringService:
         provider: PriceProvider,
         limit: int = 20,
         *,
+        source: Source | None = None,
         early_seconds: int = 0,
         should_continue: Callable[[], bool] | None = None,
     ) -> CollectionBatch:
         """Check due flights, oldest first. During a shared outage accounts take turns.
+
+        ``provider`` reads the prices of ``source``, and only the flights that source
+        ``takes`` are checked. Without a source it prices every flight, as Google's
+        browser would.
 
         Every time this run sets is counted from its own start: a flight's next check,
         and the retry of a check that fails or is never settled. A flight checked by
@@ -834,14 +946,24 @@ class MonitoringService:
         if switches(self.store)["collection_paused"]:
             return CollectionBatch(counts, (), codes)
         started = self._now()
-        pause = collection_limit(self.store)
-        probing = outage(pause, started)
+        asked = source or GOOGLE
+
+        def mine(flight: Document) -> bool:
+            return source is None or takes(source, flight.data, started)
+
+        def own(flight: Document) -> bool:
+            return source is None or source_of(flight.data) == source
+
+        held = collection_limit(self.store, asked)
+        probing = outage(held, started)
         # The schedule can round a flight's due time, never a provider's pause.
         # Leave waiting flights in order, with no lease or failure charged.
-        if pause.due > started:
+        if held.due > started:
+            # A source without a flight of its own makes none wait.
+            waits = held.due - started if next(self._due(None, limit, own), None) else 0
             if probing:
-                return CollectionBatch(counts, (), codes, outage_wait_seconds=pause.due - started)
-            return CollectionBatch(counts, (), codes, challenge_wait_seconds=pause.due - started)
+                return CollectionBatch(counts, (), codes, outage_wait_seconds=waits)
+            return CollectionBatch(counts, (), codes, challenge_wait_seconds=waits)
         probe = None
         due_by = started + early_seconds
         if probing:
@@ -850,19 +972,17 @@ class MonitoringService:
             planning_accounts: dict[str, bool] = {}
             candidates = outage_turns(
                 self.store,
-                pause,
+                held,
                 COLLECTING,
                 due_by,
+                mine,
                 lambda m: receives_alerts(self.store, m, planning_accounts=planning_accounts),
                 should_continue,
             )
         else:
             # Re-querying the head after each collection can return the same
             # stale GSI row and starve other due targets.
-            candidates = (
-                (candidate.key, None)
-                for candidate in self.store.page(COLLECTING, due_by, limit=limit).items
-            )
+            candidates = ((flight.key, None) for flight in self._due(due_by, limit, mine))
         for key, remaining in candidates:
             if should_continue is not None and not should_continue():
                 break
@@ -872,6 +992,7 @@ class MonitoringService:
                 or target.partition != COLLECTING
                 or target.due > due_by
                 or target.data.get("lease_until", 0) > self._now()
+                or not mine(target)
             ):
                 counts["skipped"] += 1
                 continue
@@ -908,15 +1029,19 @@ class MonitoringService:
                 **target.data,
                 "lease_token": token,
                 "lease_until": self._now() + LEASE_SECONDS,
-                "interval_seconds": min(d.data["interval_seconds"] for d in subscribers),
+                "interval_seconds": max(
+                    min(d.data["interval_seconds"] for d in subscribers),
+                    source.interval_seconds if source else 0,
+                ),
             }
+            retry_at = started + asked.retry_seconds
             try:
                 # Until this check is settled the flight is due at its retry time, so a
                 # worker that stops before it finishes leaves the check to be run again.
-                writes = [target.update(leased, due=started + RETRY_SECONDS)]
+                writes = [target.update(leased, due=retry_at)]
                 # Reserve the shared slot and this flight together so a second
                 # worker cannot take a different flight while the probe runs.
-                reservation = reserve_probe(pause, started, remaining) if probing else None
+                reservation = reserve_probe(held, started, remaining) if probing else None
                 if reservation:
                     writes.append(reservation)
                 self.store.commit(writes)
@@ -933,8 +1058,8 @@ class MonitoringService:
                     reading = provider.collect(leased["spec"])
                 if reading.target_id != leased["spec"]["id"]:
                     raise ValueError("Provider returned a different itinerary")
-                self.record(reading, token, lease_token=token, started=started)
-                event_ids.append(_digest(reading.target_id + ":" + token))
+                if self.record(reading, token, lease_token=token, started=started):
+                    event_ids.append(_digest(reading.target_id + ":" + token))
                 counts["collected"] += 1
             except Exception as exc:  # noqa: BLE001 - any provider fault becomes a finite code
                 if isinstance(exc, CollectionFailure):
@@ -945,28 +1070,70 @@ class MonitoringService:
                     failure = CollectionFailure("collection_failed")
                 if probe is None and failure.code in CollectionFailure.REFUSED:
                     note_refusal(self.store, leased["spec"]["id"], failure.code, self._now())
+                again_at = retry_at
+                if failure.wait_seconds:
+                    pause(self.store, asked, self._now() + failure.wait_seconds)
+                    # A limit is not about the flight that met it, which keeps its place: due
+                    # again with the ones priced before it, it could meet the limit every
+                    # time. If it does so twice in a row, its own search may be what brings
+                    # the limit, and chance decides whether the others go first. Any fixed
+                    # order can fall into step with a limit and leave a flight out for good.
+                    met_before = target.data.get("last_error") == failure.code
+                    again_at = random.choice((target.due, retry_at)) if met_before else target.due
                 current = self.store.get(target.key)
+                passed_on = source == SKIPLAGGED and left_to_google(target.data, failure)
                 if current and current.data.get("lease_token") == token:
                     # A conflict means another worker already settled this lease.
                     with suppress(Conflict):
                         self.store.commit(
-                            self.failed(
-                                current, subscribers, failure, token, started + RETRY_SECONDS
-                            )
+                            [self._pass_on(current, target.due)]
+                            if passed_on
+                            else self.failed(current, subscribers, failure, token, again_at)
                         )
-                counts["failed"] += 1
-                codes[failure.code] = codes.get(failure.code, 0) + 1
-                if failure.code in CollectionFailure.REFUSED:
-                    # Google has just turned this browser away; due flights wait for
-                    # the next run instead of asking it again straight away.
+                if passed_on:
+                    counts["skipped"] += 1
+                else:
+                    counts["failed"] += 1
+                    codes[failure.code] = codes.get(failure.code, 0) + 1
+                if failure.code in asked.ends_run:
+                    # The source has just turned this worker away, or does not answer: due
+                    # flights wait for the next run instead of asking it again straight away.
                     break
             else:
                 if counts["collected"] == 1:
-                    price_recorded(self.store, pause, probe)
+                    price_recorded(self.store, held, probe)
             if probe:
                 # Return to delivery immediately, even on a timeout or a good price.
                 break
         return CollectionBatch(counts, tuple(event_ids), codes, outage_probe=probe is not None)
+
+    def _pass_on(self, target: Document, due: int) -> Document:
+        """Leave a flight Skiplagged has no price for to Google, whose part of the run comes
+        next. Nothing has failed: the flight has yet to be checked, and keeps its place."""
+        data = {
+            **target.data,
+            ASK_AGAIN_AT: self._now() + ASK_AGAIN_SECONDS,
+            "lease_token": None,
+            "lease_until": 0,
+        }
+        return target.update(data, due=due)
+
+    def _due(
+        self, due_by: int | None, limit: int, mine: Callable[[Document], bool]
+    ) -> Iterator[Document]:
+        """Due flights of one source, oldest first, or all of its flights without a time.
+        The others neither count nor block."""
+        cursor, left = None, limit
+        while left:
+            page = self.store.page(COLLECTING, due_by, limit=limit, cursor=cursor)
+            for flight in filter(mine, page.items):
+                yield flight
+                left -= 1
+                if not left:
+                    return
+            cursor = page.cursor
+            if cursor is None:
+                return
 
     def process_events(self, limit: int = 100) -> int:
         return self.process_event_batch(limit).processed
@@ -997,9 +1164,13 @@ class MonitoringService:
                 if data["last_sequence"] + 1 != sequence:
                     complete = False  # An earlier event must be consumed first.
                     continue
+                note = observation.get("fare_note")
+                rules = _prices_so_far(data, note)
                 state, reason = evaluate(
-                    AlertPolicy(**data["policy"]), data["rule_state"], observation["amount_minor"]
+                    AlertPolicy(**data["policy"]), rules, observation["amount_minor"]
                 )
+                if not rules:
+                    state["since"] = observation["observed_at"]
                 endpoint = (
                     self.store.get("webhook:" + data["webhook_id"])
                     if data.get("webhook_id")
@@ -1014,13 +1185,18 @@ class MonitoringService:
                     reason and destination_ready and not self.notifications_muted(data)
                 )
                 if reason and not queue_alert:
-                    if "last_alert_minor" in data["rule_state"]:
-                        state["last_alert_minor"] = data["rule_state"]["last_alert_minor"]
+                    if "last_alert_minor" in rules:
+                        state["last_alert_minor"] = rules["last_alert_minor"]
                     else:
                         state.pop("last_alert_minor", None)
                 writes = [
                     monitor.update(
-                        {**data, "rule_state": state, "last_sequence": sequence, "status": "active"}
+                        {
+                            **data,
+                            **_remember(data, note, state),
+                            "last_sequence": sequence,
+                            "status": "active",
+                        }
                     )
                 ]
                 if queue_alert:
@@ -1038,8 +1214,8 @@ class MonitoringService:
                         "observation": observation,
                         # The monitor's own state before this observation.
                         "previous": {
-                            "price_minor": data["rule_state"].get("price_minor"),
-                            "low_minor": data["rule_state"].get("low_minor"),
+                            "price_minor": rules.get("price_minor"),
+                            "low_minor": rules.get("low_minor"),
                         },
                         "status": "pending",
                         "attempts": 0,
@@ -1146,11 +1322,14 @@ class MonitoringService:
     def history_page(
         self, tenant: str, monitor_id: str, limit: int = 100, cursor: str | None = None
     ) -> dict:
-        monitor = self._monitor(tenant, monitor_id)
+        monitor = self._monitor(tenant, monitor_id).data
         page = self.store.page(
-            "history:" + monitor.data["target_id"], limit=limit, cursor=cursor, reverse=True
+            "history:" + monitor["target_id"], limit=limit, cursor=cursor, reverse=True
         )
-        return {"items": [d.data for d in page.items], "next_cursor": page.cursor}
+        target = self.store.get("target:" + monitor["target_id"])
+        assert target is not None
+        lasts = {"lasts_seconds": _interval(monitor, target.data)}
+        return {"items": [{**d.data, **lasts} for d in page.items], "next_cursor": page.cursor}
 
     def alerts_page(self, tenant: str, limit: int = 100, cursor: str | None = None) -> dict:
         self._tenant(tenant)
@@ -1228,7 +1407,7 @@ class MonitoringService:
         self._tenant(tenant)
         page = self.store.page("monitors:" + tenant, limit=limit, cursor=cursor)
         tenant_doc = self.store.get("tenant:" + tenant)
-        resume_at = collection_limit(self.store).due
+        resume_at = pauses(self.store)
         return {
             "items": [self._monitor_view(tenant, d.data["id"], resume_at) for d in page.items],
             "next_cursor": page.cursor,

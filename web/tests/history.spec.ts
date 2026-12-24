@@ -57,6 +57,84 @@ test('history ranges, pagination and CSV all describe the same loaded prices', a
   await expect(dialog.getByRole('row')).toHaveCount(4);
 });
 
+test('a price that may be for a Basic fare says so and is compared only with its own kind', async ({
+  page,
+}) => {
+  const basic = { ...observation, fare_name: null, fare_note: 'may be Basic' };
+  const items = [
+    { ...basic, amount_minor: 19200, observed_at: now - 900 },
+    { ...basic, amount_minor: 19900, observed_at: now - 1800 },
+    { ...recent, amount_minor: 24200, observed_at: now - 2700 },
+  ];
+  await mock(page);
+  await page.route(/\/v1\/monitors(?:\?|$)/, (route) =>
+    route.fulfill({ json: { items: [{ ...monitor, latest: items[0] }] } }),
+  );
+  await page.route('**/history**', (route) => route.fulfill({ json: { items } }));
+  await page.goto('/app');
+  await expect(page.locator('.ticket-price')).toContainText('1 adult, Economy, may be Basic');
+  await page.getByRole('button', { name: 'Price history' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Down $7.00 (3.5%) from the first price shown')).toBeVisible();
+  await expect(dialog.locator('.history-summary')).not.toContainText('$242.00');
+  await expect(
+    dialog.getByText(
+      'These compare only prices marked “may be Basic”, like the latest. The others are in the table.',
+    ),
+  ).toBeVisible();
+  await expect(dialog.locator('figcaption')).toHaveText('2 observations shown.');
+  await expect(dialog.getByRole('row')).toHaveCount(4);
+  await expect(dialog.getByRole('row').nth(1)).toContainText('$192.00 Economy, may be Basic');
+  await expect(dialog.getByRole('row').nth(3)).toContainText('$242.00 Economy');
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test('a price read well before its check says when, in the history too', async ({ page }) => {
+  const items = [
+    { ...recent, amount_minor: 19700, priced_at: recent.observed_at - 600 },
+    { ...earlier, amount_minor: 20100, priced_at: earlier.observed_at - 599 },
+    { ...old, amount_minor: 20500 },
+  ];
+  await mock(page);
+  await page.route('**/history**', (route) => route.fulfill({ json: { items } }));
+  await page.goto('/app');
+  await page.getByRole('button', { name: 'Price history' }).click();
+  const rows = page.getByRole('dialog').getByRole('row');
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(1).getByRole('cell').first()).toHaveText(/\d.*Price from .*\d/);
+  await expect(page.getByRole('dialog').getByText('Price from')).toHaveCount(1);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test('a latest price without a remark is compared with others without one', async ({ page }) => {
+  const basic = { ...observation, fare_name: null, fare_note: 'may be Basic' };
+  let items = [
+    { ...recent, amount_minor: 24200, observed_at: now - 900 },
+    { ...basic, amount_minor: 19200, observed_at: now - 1800 },
+    { ...recent, amount_minor: 25200, observed_at: now - 2700 },
+  ];
+  await mock(page);
+  await page.route('**/history**', (route) => route.fulfill({ json: { items } }));
+  await page.goto('/app');
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Price history' }).click();
+  await expect(dialog.getByText('Down $10.00 (4%) from the first price shown')).toBeVisible();
+  const others = dialog.getByText(
+    'These compare only prices not marked “may be Basic”, like the latest. The others are in the table.',
+  );
+  await expect(others).toBeVisible();
+  await dialog.getByText('About this history').click();
+  await expect(dialog.getByText(/lines stop where these are more than 30 minutes/)).toBeVisible();
+
+  // The only price of its kind is not the only one in the table.
+  items = items.slice(0, 2);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Price history' }).click();
+  await expect(dialog.getByText('One price of this kind so far')).toBeVisible();
+  await expect(others).toBeVisible();
+  await expect(dialog.getByRole('row')).toHaveCount(3);
+});
+
 test('history distinguishes failed requests, empty ranges and missing observations', async ({
   page,
 }) => {
@@ -203,7 +281,7 @@ test('a flight tag shows its recent recorded prices, and leaves missed checks as
   const strip = page.getByRole('article').first().locator('ff-price-strip');
   const chart = strip.getByRole('img');
   await expect(chart).toHaveAccessibleName(/lowest \$245\.00, highest \$300\.00/);
-  await expect(chart).toHaveAccessibleName(/Hatched bars are times with no recorded price/);
+  await expect(chart).toHaveAccessibleName(/Hatched bars are times with no price to compare/);
   // Two totals an hour apart at a 15-minute interval: three checks in between left no record.
   await expect(strip.locator('.strip-price')).toHaveCount(1);
   await expect(strip.locator('.strip-low')).toHaveCount(1);

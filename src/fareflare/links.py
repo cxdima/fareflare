@@ -280,14 +280,8 @@ def constraint_hash(message: Any, query: dict[str, str]) -> str:
     return hashlib.sha256(json.dumps(constraints, sort_keys=True).encode()).hexdigest()
 
 
-def itinerary_link(
-    segments: list[dict], *, adults: int = 1, cabin: int = ECONOMY, currency: str = "USD"
-) -> str:
-    """A Google Flights link that selects exactly these flights.
-
-    The inverse of ``import_link`` for the itineraries it supports: one direction,
-    or out and back. A leg without a date of its own flies on its segment's date.
-    """
+def _chosen(segments: list[dict], adults: int, cabin: int) -> Any:
+    """The message that selects exactly these flights, and says nothing else."""
     message = ItineraryMessage(
         passengers=[ADULT] * adults,
         cabin=cabin,
@@ -306,9 +300,31 @@ def itinerary_link(
             )
         entry.origins.add(kind=AIRPORT_KIND, code=legs[0]["origin"])
         entry.destinations.add(kind=AIRPORT_KIND, code=legs[-1]["destination"])
+    return message
+
+
+def itinerary_link(
+    segments: list[dict], *, adults: int = 1, cabin: int = ECONOMY, currency: str = "USD"
+) -> str:
+    """A Google Flights link that selects exactly these flights.
+
+    The inverse of ``import_link`` for the itineraries it supports: one direction,
+    or out and back. A leg without a date of its own flies on its segment's date.
+    """
     return "https://www.google.com/travel/flights?" + urlencode(
-        {"tfs": _token(message).rstrip("="), "curr": currency}
+        {"tfs": _token(_chosen(segments, adults, cabin)).rstrip("="), "curr": currency}
     )
+
+
+def asks_for_more(target: dict) -> bool:
+    """Whether a chosen flight's link says more about its price than its flights,
+    travelers, cabin, currency and country, and whether Basic fares count: bags, separate
+    tickets, or a field or parameter Fareflare does not know."""
+    query, segments = target["provider_query"], target["segments"]
+    message = parse_token(query["tfs"])
+    message.ClearField("exclude_basic")
+    plain = canonical(_chosen(segments, target["adults"], target["cabin"]), segments)
+    return _token(message) != _token(plain) or any(parameter_kind(name) is None for name in query)
 
 
 def _google(host: str) -> bool:

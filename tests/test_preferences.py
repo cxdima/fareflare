@@ -338,4 +338,4 @@ def test_telegram_send_escapes_provider_text_and_honors_silent_transport_flag():
     assert sent[0]["parse_mode"] == "HTML"
     assert "&lt;b&gt;Economy &amp; &quot;basic&quot;&lt;/b&gt;" in sent[0]["text"]
     # In the reader's own zone, which therefore needs no label.
-    assert "<i>Checked 11/01/2026 1:30 AM</i>" in sent[0]["text"]
+    assert "<i>Price from 11/01/2026 1:30 AM</i>" in sent[0]["text"]

@@ -1,8 +1,18 @@
 import type { Observation } from '../core/types';
-import { flightNumbers } from './shared/presentation';
+import { fareLabel, flightNumbers } from './shared/presentation';
 
 export type HistoryRange = 'all' | '7' | '30';
 export type HistoryPoint = { x: number; y: number; observation: Observation };
+
+/**
+ * The observations that compare with the latest, oldest first: those for its kind of fare.
+ * One that may be Basic costs less than one that is not, and that is no price drop.
+ */
+export function comparable(observations: readonly Observation[]): Observation[] {
+  const items = [...observations].sort((a, b) => a.observed_at - b.observed_at);
+  const note = items.at(-1)?.fare_note ?? null;
+  return items.filter((item) => (item.fare_note ?? null) === note);
+}
 
 /** Derives comparisons and chart geometry from recorded totals, without interpolation. */
 export function priceHistory(
@@ -16,12 +26,13 @@ export function priceHistory(
     .filter((item) => item.observed_at >= cutoff)
     .sort((a, b) => a.observed_at - b.observed_at);
   if (!items.length) return null;
-  const first = items[0];
-  const latest = items[items.length - 1];
-  const low = Math.min(...items.map((item) => item.amount_minor));
-  const high = Math.max(...items.map((item) => item.amount_minor));
+  const compared = comparable(items);
+  const first = compared[0];
+  const latest = compared[compared.length - 1];
+  const low = Math.min(...compared.map((item) => item.amount_minor));
+  const high = Math.max(...compared.map((item) => item.amount_minor));
   const duration = latest.observed_at - first.observed_at;
-  const points = items.map((observation) => ({
+  const points = compared.map((observation) => ({
     x: duration ? 8 + ((observation.observed_at - first.observed_at) / duration) * 624 : 320,
     y: high === low ? 90 : 164 - ((observation.amount_minor - low) / (high - low)) * 148,
     observation,
@@ -42,6 +53,7 @@ export function priceHistory(
   const change = latest.amount_minor - first.amount_minor;
   return {
     items,
+    compared,
     first,
     latest,
     low,
@@ -65,6 +77,8 @@ function csvCell(value: string | number): string {
   return '"' + text.replaceAll('"', '""') + '"';
 }
 
+const utc = (seconds: number) => new Date(seconds * 1000).toISOString();
+
 /** Locale-independent export of exactly the observations visible in the table. */
 export function historyCsv(items: readonly Observation[]): string {
   const rows: (string | number)[][] = [
@@ -76,15 +90,18 @@ export function historyCsv(items: readonly Observation[]): string {
       'fare',
       'matching_flights',
       'source',
+      'priced_at_utc',
     ],
     ...items.map((item) => [
-      new Date(item.observed_at * 1000).toISOString(),
+      utc(item.observed_at),
       item.amount_minor,
       item.currency,
       item.price_basis,
-      item.fare_name ?? '',
+      fareLabel(item),
       item.observed_offer ? flightNumbers(item.observed_offer.segments) : '',
       item.source,
+      // Empty when the source does not say when it read the price.
+      item.priced_at ? utc(item.priced_at) : '',
     ]),
   ];
   return '\uFEFF' + rows.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n';

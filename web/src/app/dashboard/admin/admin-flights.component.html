@@ -92,12 +92,20 @@
                     >
                   }
                 </td>
-                <td data-label="Latest total">{{ price(flight) }}</td>
+                <td data-label="Latest total">
+                  {{ price(flight) }}
+                  @if (flight.latest?.fare_note; as note) {
+                    <span class="table-subtext">{{ note }}</span>
+                  }
+                </td>
                 <td data-label="Checked">
                   {{ flight.latest ? format.ago(flight.latest.observed_at) : 'Not yet' }}
                 </td>
                 <td data-label="Next check">
                   {{ flight.next_check_at ? format.timestamp(flight.next_check_at) : '–' }}
+                  @if (flight.next_check_at) {
+                    <span class="table-subtext">{{ sourceLabels[flight.source] }}</span>
+                  }
                 </td>
               </tr>
             }

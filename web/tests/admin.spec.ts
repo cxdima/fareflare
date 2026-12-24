@@ -63,7 +63,9 @@ test('the overview shows people, flights, checks, protection, email and the serv
     20,
   );
   await expect(page.getByText('1 blocked after repeated failures.')).toBeVisible();
-  await expect(page.locator('.hour-bars li')).toHaveCount(24);
+  // A day of checks at each place prices come from.
+  await expect(page.locator('.hour-bars li')).toHaveCount(48);
+  await expect(page.getByRole('list', { name: 'Google Flights: 0 of 6' })).toBeVisible();
   await expect(page.locator('.signup-bars li')).toHaveCount(30);
   await expect(page.getByRole('heading', { name: 'How accounts are protected' })).toBeVisible();
   await expect(page.locator('.budget-full')).toHaveCount(1); // Notices used up this hour.
@@ -184,6 +186,8 @@ test('flights, activity and the switches', async ({ page }) => {
   const flights = page.getByRole('table', { name: 'Flights the service checks' });
   await expect(flights).toContainText('DEN → DFW');
   await expect(flights).toContainText('Checking');
+  await expect(flights.getByRole('cell', { name: 'Skiplagged' })).toBeVisible();
+  await expect(flights.getByRole('cell', { name: 'may be Basic' })).toBeVisible();
   expect(await axe(page)).toEqual([]);
   await flights.getByRole('link', { name: 'bob@example.com' }).click();
   await expect(page.getByRole('heading', { name: 'bob@example.com' })).toBeVisible();
@@ -193,6 +197,13 @@ test('flights, activity and the switches', async ({ page }) => {
   await expect(activity).toContainText('Stopped a flight');
   await expect(activity).toContainText('DEN → DFW · “Duplicate”');
   await expect(activity).toContainText('The whole service');
+  await expect(activity).toContainText('Changed how often flights are checked');
+  await expect(activity.getByRole('row', { name: /Disconnected a Chrome/ })).toContainText(
+    'Office laptop',
+  );
+  await expect(activity).toContainText(
+    '3 flights from every 10 to every 5 minutes · “Faster source”',
+  );
   expect(await axe(page)).toEqual([]);
 
   await tabs(page).getByRole('button', { name: 'Controls' }).click();

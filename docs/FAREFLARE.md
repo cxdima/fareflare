@@ -40,8 +40,10 @@ Without a mail provider, account email is written to private files in
 `.fareflare/outbox/` instead of being sent. Open the newest file to follow a
 confirmation or password-reset link. See [Sign-in and account security](#sign-in-and-account-security).
 
-The HTTP server never launches Chrome. With local Chromium and ChromeDriver installed,
-run a bounded worker against the same database:
+The HTTP server never launches Chrome. Run a bounded worker against the same database.
+Nonstop one-way flights in US dollars need nothing else when Skiplagged's search lists
+them. For the others, Southwest's among them, the worker opens Google Flights, so install
+Chromium and ChromeDriver as well:
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m fareflare.product_cli worker --limit 5
@@ -70,14 +72,20 @@ the HTTP API view opens the API-key form, which can also be expanded in the MCP 
 Open **Price history** on a monitor to compare **All loaded**, **Past 7 days**, or
 **Past 30 days**. Latest, lowest, highest, and change figures use only loaded
 observations inside that range. **Load earlier observations** extends the data
-available for those comparisons. The chart positions observations by time and
-breaks its line across gaps longer than twice the monitor's requested interval.
+available for those comparisons. Prices that may be for a Basic fare are never compared
+with prices that are not: the figures and the chart use the kind of the latest price, and
+the table lists them all. The chart positions its prices by time and breaks its line where
+they are more than twice the monitor's requested interval apart; it does not fill missing
+checks with estimated prices.
 The table retains each recorded total and, for route searches, the matching flight
-when recorded. The chart does not fill missing checks with estimated prices.
+when recorded. A price that was read ten minutes or more before its check also says when
+that was.
 
 **Export CSV** downloads the rows currently in view, most recent first. Columns
-include an ISO 8601 UTC timestamp, integer `amount_minor`, `currency`, price basis,
-fare name, matching flights, and source. USD uses cents (`19100` means $191.00);
+include the time of the check (`observed_at_utc`, ISO 8601), integer `amount_minor`,
+`currency`, price basis, fare name (with `may be Basic` where that applies), matching
+flights, source, and the time the price was read (`priced_at_utc`, empty when the source
+does not say). USD uses cents (`19100` means $191.00);
 JPY uses whole yen (`19100` means ¥19,100). Spreadsheet formula-like text is
 prefixed with an apostrophe for safe import. CSV export is a browser download,
 not a new server endpoint or a complete-history export.
@@ -188,7 +196,7 @@ works, and then sets up a second factor.
 | `FAREFLARE_BILLING_ENABLED` | `false` | No charges, checkout, or payment-provider calls |
 | `FAREFLARE_SEARCH_ENABLED` | `false` | Opt in to the constrained route-search capability |
 | `FAREFLARE_MONITOR_LIMIT` | `100` | Monitors per account |
-| `FAREFLARE_MIN_INTERVAL` | `600` | Minimum requested interval in seconds; also the interval of a flight added without one |
+| `FAREFLARE_MIN_INTERVAL` | `300` | Minimum requested interval in seconds; also the interval of a flight added without one |
 | `FAREFLARE_GLOBAL_TARGET_LIMIT` | `100` | Shared collection capacity |
 
 Billing deliberately refuses startup when enabled until a payment integration is

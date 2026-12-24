@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from fareflare.accounts import Accounts, AuthenticationFailed
-from fareflare.contracts import CURRENCIES
+from fareflare.contracts import CURRENCIES, OLD_PRICE_SECONDS, read_at
 from fareflare.domain import AlertPolicy
 from fareflare.message_templates import Run, plain_text, telegram_html
 from fareflare.preferences import (
@@ -35,6 +35,7 @@ from fareflare.service import (
     NotFound,
     QuotaReached,
 )
+from fareflare.sources import source_of
 from fareflare.store import Conflict, Document, Store
 from fareflare.telegram_messages import (
     STATUS_LABELS,
@@ -92,6 +93,15 @@ def _hash(value: str) -> str:
 def _connection(binding: Document) -> str:
     # Existing connections predate the explicit connection generation.
     return str(binding.data.get("connection_id", binding.data.get("connected_at", "")))
+
+
+def _recorded(observation: dict, prefs: Preferences) -> str:
+    """When a price was recorded and, if that was well before, when it was read."""
+    said = observed_time(observation["observed_at"], prefs, zone_label=False)
+    read = read_at(observation)
+    if observation["observed_at"] - read >= OLD_PRICE_SECONDS:
+        said += " · price from " + observed_time(read, prefs, zone_label=False)
+    return said
 
 
 @dataclass
@@ -500,7 +510,7 @@ class TelegramBot:
         monitors = self._current(ctx.tenant, prefs)
         if not 0 < start < len(monitors):
             start = 0
-        lines, shown = flight_list(
+        lines, shown, footnote = flight_list(
             monitors[start:], prefs, local_date(self._now(), prefs), budget=_LIST_BUDGET
         )
         body: list[Line] = list(lines)
@@ -511,6 +521,8 @@ class TelegramBot:
         checks = [flight["latest"]["observed_at"] for flight in page if flight.get("latest")]
         if checks:
             notes.append("Latest check " + observed_time(max(checks), prefs, zone_label=False))
+        if footnote:
+            notes.append(footnote)
         if notes:
             body += ["", (Run(" · ".join(notes), italic=True),)]
         if not monitors:
@@ -589,14 +601,17 @@ class TelegramBot:
             price: list[Run] = [Run(str(values["price_short"]), bold=True)]
             if values.get("low_note"):
                 price.append(Run(f" {values['low_note']}"))
-            lines += [
-                tuple(price),
-                "Checked " + observed_time(latest["observed_at"], prefs, zone_label=False),
-            ]
-            if latest.get("fare_name"):
-                lines.append("Fare: " + single_line(latest["fare_name"]))
+            lines += [tuple(price), "Checked " + _recorded(latest, prefs)]
+            if fare := " · ".join(
+                single_line(latest[name]) for name in ("fare_name", "fare_note") if latest.get(name)
+            ):
+                lines.append("Fare: " + fare)
         else:
-            lines.append("Waiting for the first price check.")
+            lines.append(
+                "Waiting for the first price check."
+                if monitor["status"] in WATCHING and not monitor.get("last_error")
+                else "No price yet."
+            )
         status = _STATUS.get(monitor["status"], "Unknown")
         if monitor["status"] in WATCHING:
             status += f" · checked every {monitor['interval_seconds'] // 60} min"
@@ -656,11 +671,16 @@ class TelegramBot:
         lines: list[Line] = [
             (
                 Run(short_price(item["amount_minor"], item["currency"], prefs.locale), bold=True),
-                Run(" · " + observed_time(item["observed_at"], prefs, zone_label=False)),
+                Run(
+                    " · "
+                    + (item["fare_note"] + " · " if item.get("fare_note") else "")
+                    + _recorded(item, prefs)
+                ),
             )
             for item in items
         ]
-        if len(items) > 1:
+        # A fare that may be Basic does not compare with one that is not.
+        if len(items) > 1 and len({item.get("fare_note") for item in items}) == 1:
             lowest = min(items, key=lambda item: item["amount_minor"])
             lines += [
                 "",
@@ -668,7 +688,7 @@ class TelegramBot:
                 + short_price(lowest["amount_minor"], lowest["currency"], prefs.locale),
             ]
         if not items:
-            lines = ["No prices recorded yet. The first check comes soon after a flight is added."]
+            lines = ["No prices recorded yet."]
         rows = []
         if page["next_cursor"]:
             rows.append(
@@ -821,7 +841,8 @@ class TelegramBot:
                 ],
             )
         prefs = self._preferences(ctx.tenant)
-        interval = self.service.default_interval_seconds
+        source = source_of({"spec": target})
+        interval = max(self.service.default_interval_seconds, source.interval_seconds)
         return self._message(
             ctx,
             "Watch " + trip_route(target["segments"]) + "?",

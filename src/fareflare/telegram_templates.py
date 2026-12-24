@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from fareflare.contracts import MAY_BE_BASIC, OLD_PRICE_SECONDS
 from fareflare.message_templates import (
     MAX_PLACEHOLDERS,
     MAX_TEMPLATE_LENGTH,
@@ -42,7 +43,7 @@ LABELS: dict[str, str] = {
 STYLES: dict[str, tuple[str, str]] = {
     # style: (name, what it shows)
     "compact": ("Compact", "The price, what changed, the flight and its times."),
-    "detailed": ("Detailed", "Adds the airline, flight length, fare and time of the check."),
+    "detailed": ("Detailed", "Adds the airline, flight length, fare and time of the price."),
     "custom": ("Custom", "Your own wording for every message."),
 }
 
@@ -99,11 +100,15 @@ _TIMES = _family(
     Placeholder("return_arrive_time", "Return arrival time", "12:14 PM"),
     Placeholder("return_duration", "Return time in the air", "2 hr 9 min"),
 )
+_FARE_NOTE = Placeholder(
+    "fare_note", "What the fare may be, when your link asks for another kind", MAY_BE_BASIC
+)
 _ALERT = (
     *_family(
         "Price",
         Placeholder("price_short", "The recorded price with a currency symbol", "$246"),
-        Placeholder("previous_low_short", "The lowest price recorded before this one", "$254"),
+        _FARE_NOTE,
+        Placeholder("previous_low_short", "The low before this price", "$254"),
         Placeholder("previous_price_short", "The price recorded before this one", "$259"),
         Placeholder("change", "Difference from the price being compared", "−$8"),
         Placeholder("change_percent", "That difference as a percentage", "−3%"),
@@ -129,14 +134,14 @@ _ALERT = (
             "party_note", "Who the price covers, only for more than one traveller", "for 2 adults"
         ),
         Placeholder("details", "Total and fare on one line", "Total for 1 adult · Fare: Economy"),
-        Placeholder("observed_short", "When the price was checked", "03/02/2027 9:38 AM"),
+        Placeholder("observed_short", "When the price was read", "03/02/2027 9:38 AM"),
         Placeholder(
-            "observed", "When the price was checked, with its time zone", "03/02/2027 9:38 AM UTC"
+            "observed", "When the price was read, with its time zone", "03/02/2027 9:38 AM UTC"
         ),
         Placeholder(
             "late_note",
-            "When the price was checked, only on an alert that arrives late",
-            "Checked 03/02/2027 9:38 AM",
+            f"When the price was read, if that was {OLD_PRICE_SECONDS // 60} minutes ago or more",
+            "Price from 03/02/2027 9:38 AM",
         ),
         Placeholder(
             "itinerary", "Each direction: route, date and flights, then its times", "DFW → DEN · …"
@@ -150,11 +155,12 @@ _ROW = (
     *_family(
         "Price",
         Placeholder("price_short", "Latest recorded price with a currency symbol", "$246"),
+        _FARE_NOTE,
         Placeholder("low_note", "How the latest price compares with the low", "🔥 at the low"),
-        Placeholder("low_short", "Lowest recorded price with a currency symbol", "$231"),
+        Placeholder("low_short", "The flight's low with a currency symbol", "$231"),
         Placeholder("low_status", "The same comparison as a phrase", "Lowest $231"),
         Placeholder("price", "Latest recorded price with its currency code", "USD 246.00"),
-        Placeholder("low", "Lowest recorded price with its currency code", "USD 231.00"),
+        Placeholder("low", "The flight's low with its currency code", "USD 231.00"),
     ),
     *_TRIP,
     *_FLIGHT,
@@ -178,6 +184,7 @@ VOCABULARY: dict[str, frozenset[str]] = {
 
 # Every alert says what happened and the price first, then which flight.
 _HEADLINE = "{emoji} **{headline}** · **{price_short}**"
+_FARE = "[ · {fare_note}]"
 _COMPACT_TRIP = """
 {route} · {dates_short} · {flights}
 {times}
@@ -188,7 +195,7 @@ _DETAILED_TRIP = """
 {times} · {duration}
 [↩ {return_times}] · {return_duration}
 {airline} · {fare} · {total}
-[__Checked {observed_short}__]"""
+[__Price from {observed_short}__]"""
 # What each kind of alert compares its price with.
 _COMPACT_COMPARISON = {
     "tracking_started": "",
@@ -205,7 +212,7 @@ PRESETS: dict[str, dict[str, str]] = {
     "compact": {
         # The detailed style names the travelling party on its own line instead.
         **{
-            key: _HEADLINE + "[ {party_note}]" + comparison + _COMPACT_TRIP
+            key: _HEADLINE + "[ {party_note}]" + _FARE + comparison + _COMPACT_TRIP
             for key, comparison in _COMPACT_COMPARISON.items()
         },
         # Flights on one route and day share a heading; each takes a single line.
@@ -217,7 +224,7 @@ PRESETS: dict[str, dict[str, str]] = {
     },
     "detailed": {
         **{
-            key: _HEADLINE + comparison + _DETAILED_TRIP
+            key: _HEADLINE + _FARE + comparison + _DETAILED_TRIP
             for key, comparison in _DETAILED_COMPARISON.items()
         },
         "flight_group": "",
@@ -246,7 +253,7 @@ SWITCHES: dict[str, Switch] = {
         frozenset({"itinerary", *(item.name for item in _TIMES if "duration" not in item.name)}),
     ),
     "telegram_show_observed_time": Switch(
-        "Time the price was checked", frozenset({"observed", "observed_short"})
+        "Time of the price", frozenset({"observed", "observed_short"})
     ),
     "telegram_show_fare": Switch("Fare name", frozenset({"fare", "details"})),
 }

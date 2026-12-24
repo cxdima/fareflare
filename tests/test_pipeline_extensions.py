@@ -403,7 +403,7 @@ def test_telegram_alert_shows_the_flight_party_and_human_readable_time(service, 
         "✈️ <b>Now tracking</b> · <b>$309</b>",
         "DEN → DFW · Mar 14 · UA 414",
         "United · Economy · Total for 1 adult",
-        "<i>Checked 11/02/2026 9:00 PM UTC</i>",
+        "<i>Price from 11/02/2026 9:00 PM UTC</i>",
     ]
 
 

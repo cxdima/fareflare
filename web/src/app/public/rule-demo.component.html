@@ -23,8 +23,8 @@
       </button>
     </div>
     <p class="honest-note">
-      Checks start at 10-minute intervals. Prices can change between checks; your dashboard shows
-      when the latest price was recorded.
+      {{ site.schedule() }}. Prices can change between checks; your dashboard shows how old the
+      latest price is.
     </p>
   </div>
   <div class="rule-tag" [class.is-target]="alertMode() === 'below_price'">

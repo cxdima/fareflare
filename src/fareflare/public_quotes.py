@@ -13,7 +13,7 @@ from datetime import date
 from decimal import Decimal
 
 from fareflare.contracts import CURRENCIES, CollectionFailure, QuoteEvidence, Reading, SliceTimes
-from fareflare.limits import FLIGHTS, WITH_BASIC, WITHOUT_BASIC
+from fareflare.limits import FLIGHTS, WITH_BASIC, WITHOUT_BASIC, outside
 from fareflare.links import excludes_basic, import_link, parse_token
 from fareflare.refusals import LinkRefused
 
@@ -34,25 +34,8 @@ class PageEvidence:
 
 
 def collection_refusal(target: dict) -> str | None:
-    """Why this collector cannot price a target (a refusal check), or None if it can.
-
-    The page is always read in US English, so the link's language never matters.
-    """
-    limits = FLIGHTS
-    for unsupported, check in (
-        (len(target["segments"]) not in limits.directions, "multi_city"),
-        (
-            limits.nonstop and any(len(segment["legs"]) != 1 for segment in target["segments"]),
-            "connections",
-        ),
-        (target["cabin"] != limits.cabin, "cabin"),
-        (not 1 <= target["adults"] <= limits.adults, "adults"),
-        (target["currency"] not in limits.currencies, "currency"),
-        (target["market"] != limits.country, "country"),
-    ):
-        if unsupported:
-            return check
-    return None
+    """Why this collector cannot price a target (a refusal check), or None if it can."""
+    return outside(FLIGHTS, target)
 
 
 def supported_target(target: dict) -> None:

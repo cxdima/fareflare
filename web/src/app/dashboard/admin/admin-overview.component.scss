@@ -193,16 +193,30 @@
   gap: 0.45rem;
 }
 
-/* Hour bars, as on the status page: trouble is hatched and shorter, no record is hollow. */
+/* Hour bars, as on the status page: trouble is hatched and shorter, no checks is hollow. */
+.hour-days {
+  margin-top: auto;
+}
+.hour-name {
+  margin: 0 0 0.35rem;
+  color: var(--ff-night-text);
+  font-size: 0.8rem;
+}
+.hour-bars + .hour-name {
+  margin-top: 0.8rem;
+}
 .hour-bars {
   display: grid;
   grid-template-columns: repeat(24, minmax(0, 1fr));
   align-items: end;
   gap: 4px;
   height: 6.5rem;
-  margin: auto 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
+}
+.hour-bars-short {
+  height: 3rem;
 }
 .hour-bars li {
   height: 100%;

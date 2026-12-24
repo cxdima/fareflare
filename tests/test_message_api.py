@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 import fareflare
 from fareflare.api import create_app
-from fareflare.contracts import Reading
+from fareflare.contracts import CHECK_INTERVAL_SECONDS, Reading
 from fareflare.telegram_templates import PRESETS, TEMPLATE_KEYS
 from fareflare.webhooks import WebhookSink
 from tests.test_hosted_mcp import application, tool
@@ -22,7 +22,7 @@ ROOT = Path(__file__).parents[1]
 def observe(service, monitor, clock, amount, run):
     service.record(Reading(monitor["target_id"], amount, "USD", clock[0], "test-fixture"), run)
     service.process_events()
-    clock[0] += 900
+    clock[0] += CHECK_INTERVAL_SECONDS
 
 
 def test_catalog_requires_a_credential_and_lists_presets_and_placeholders(service):
@@ -138,7 +138,7 @@ def test_preview_renders_each_message_with_unsaved_templates(service, store):
         untimed = client.post(url + "?sample=untimed", json={}, headers=AUTH).json()
         assert len(untimed["lines"]) == 2
         late = client.post(url + "?sample=late", json={}, headers=AUTH).json()
-        assert late["text"].split("\n")[-1].startswith("Checked 11/02/2026")
+        assert late["text"].split("\n")[-1].startswith("Price from 11/02/2026")
         assert client.post(url + "?sample=unknown", json={}, headers=AUTH).status_code == 422
         assert listing["lines"][1][1] == {
             "text": "UA 1565",

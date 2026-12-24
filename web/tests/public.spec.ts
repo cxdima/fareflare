@@ -90,6 +90,70 @@ test('landing page has accessible navigation, loaded artwork, and a usable mobil
   expect(errors).toEqual([]);
 });
 
+test('the home page states the schedule of the installation it belongs to', async ({
+  page,
+  request,
+}) => {
+  const content = await (await request.get('/site-content.json')).json();
+  const answer = page.locator('details', { hasText: 'Will I catch every price change?' });
+  const note = page.locator('.honest-note');
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Checks start at 5-minute' })).toBeVisible();
+  await expect(note).toContainText('Checks start at 5-minute intervals. Prices can change');
+  await answer.locator('summary').click();
+  await expect(answer).toContainText(
+    'No. Checks start at 5-minute intervals, and a fare can change between them. Flights priced only on Google Flights are checked at most every 10 minutes. A check can also',
+  );
+
+  let sources: unknown = ['Skiplagged', 'Google Flights'].map((name) => ({
+    name,
+    flights: 'sample flights',
+    min_interval_seconds: 1800,
+  }));
+  await page.route('**/site-content.json', (route) =>
+    route.fulfill({ json: { ...content, sources } }),
+  );
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Checks start at 30-minute' })).toBeVisible();
+  await answer.locator('summary').click();
+  await expect(answer).toContainText(
+    'No. Checks start at 30-minute intervals, and a fare can change between them. A check can also',
+  );
+
+  // A server that does not say has no number to state.
+  sources = undefined;
+  await page.reload();
+  // The guides come with the same answer, so it has arrived.
+  await expect(page.locator('.guide-row-meta').first()).toBeVisible();
+  await expect(note).toContainText('Checks start every few minutes. Prices can change');
+});
+
+test('every public page fits the narrowest screens and is reachable there', async ({
+  page,
+  request,
+}) => {
+  const { pages } = await (await request.get('/site-content.json')).json();
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const { path, headline } of pages) {
+    await page.goto(path);
+    const heading = page.getByRole('heading', { level: 1 });
+    // The home page writes its own, and never stops moving; the first test scans it.
+    await expect(heading).toHaveText(path === '/' ? /./ : headline);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      path,
+    ).toBe(true);
+    if (path === '/') continue;
+    await page.waitForFunction(() =>
+      document.getAnimations().every((animation) => animation.playState !== 'running'),
+    );
+    const { violations } = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
+      .analyze();
+    expect(violations, path).toEqual([]);
+  }
+});
+
 test('public content is readable without JavaScript and uses canonical structured metadata', async ({
   browser,
   request,

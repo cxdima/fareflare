@@ -7,6 +7,7 @@ from typing import get_args
 import pytest
 from pydantic import ValidationError
 
+from fareflare.contracts import MAY_BE_BASIC, OLD_PRICE_SECONDS
 from fareflare.links import import_link
 from fareflare.message_templates import TemplateError, parse_template, plain_text, telegram_html
 from fareflare.preferences import (
@@ -19,7 +20,6 @@ from fareflare.preferences import (
     stored_preferences,
 )
 from fareflare.telegram_messages import (
-    LATE_SECONDS,
     PREVIEWS,
     PreviewSample,
     alert_message,
@@ -102,7 +102,7 @@ def monitor(
         "status": status,
         "stale": False,
         "collection_status": "ready",
-        "rule_state": {"low_minor": low} if low else {},
+        "low_minor": low,
         "latest": latest,
         "target": {
             "adults": 1,
@@ -163,14 +163,24 @@ def test_a_detailed_alert_adds_the_airline_fare_and_time_of_the_check(flight_url
         "DEN → DFW · Mar 14 · UA 414",
         "3:35 PM → 6:39 PM · 2 hr 4 min",
         "United · Economy · Total for 1 adult",
-        "Checked 11/06/2026 8:00 AM UTC",
+        "Price from 11/06/2026 8:00 AM UTC",
     ]
     assert Markup(message.html).tags == ["b", "b", "i", "i"]
     # A saved time zone is the reader's own, so the time of the check needs no label.
     local = alert_message(
         timed, Preferences(telegram_style="detailed", time_zone="America/Chicago")
     )
-    assert local.text.endswith("Checked 11/06/2026 2:00 AM")
+    assert local.text.endswith("Price from 11/06/2026 2:00 AM")
+
+
+@pytest.mark.parametrize("style", sorted(PRESETS))
+def test_an_alert_says_when_its_price_may_be_for_a_basic_fare(flight_url, style):
+    noted = alert(flight_url, fare_name=None, fare_note=MAY_BE_BASIC)
+    text = alert_message(noted, Preferences(telegram_style=style)).text
+    assert text.startswith("🔥 New low · $246 · may be Basic (was $254")
+    # A note is one Fareflare knows; nothing else is ever repeated.
+    noted["observation"]["fare_note"] = "<b>FREE</b>"
+    assert "FREE" not in alert_message(noted, Preferences(telegram_style=style)).text
 
 
 @pytest.mark.parametrize("style", sorted(PRESETS))
@@ -216,16 +226,24 @@ def test_implausible_comparison_data_is_ignored(flight_url, previous):
 
 def test_an_alert_that_arrives_late_says_when_its_price_was_checked(flight_url):
     event = alert(flight_url)
-    on_time = alert_message(event, Preferences(), now=NOW + LATE_SECONDS - 1).text
-    assert "Checked" not in on_time
-    late = alert_message(event, Preferences(), now=NOW + LATE_SECONDS).text
-    assert late.split("\n")[-1] == "Checked 11/06/2026 8:00 AM UTC"
+    on_time = alert_message(event, Preferences(), now=NOW + OLD_PRICE_SECONDS - 1).text
+    assert "Price from" not in on_time
+    late = alert_message(event, Preferences(), now=NOW + OLD_PRICE_SECONDS).text
+    assert late.split("\n")[-1] == "Price from 11/06/2026 8:00 AM UTC"
+    # A check can be answered with a price that was read earlier: that time counts.
+    event["observation"]["priced_at"] = NOW - OLD_PRICE_SECONDS
+    earlier = "Price from 11/06/2026 7:50 AM UTC"
+    assert alert_message(event, Preferences(), now=NOW).text.split("\n")[-1] == earlier
+    assert alert_message(event, DETAILED, now=NOW).text.split("\n")[-1] == earlier
+    event["observation"]["priced_at"] = NOW - OLD_PRICE_SECONDS + 1
+    assert "Price from" not in alert_message(event, Preferences(), now=NOW).text
+    del event["observation"]["priced_at"]
     # Leaving the time of the check out of alerts does not apply to a late one.
     quiet = Preferences(telegram_style="detailed", telegram_show_observed_time=False)
-    assert "Checked" not in alert_message(event, quiet, now=NOW).text
-    assert alert_message(event, quiet, now=NOW + 3600).text.count("Checked 11/06/2026") == 1
+    assert "Price from" not in alert_message(event, quiet, now=NOW).text
+    assert alert_message(event, quiet, now=NOW + 3600).text.count("Price from 11/06/2026") == 1
     # Without a sending time, as in a list of past alerts, nothing is called late.
-    assert "Checked" not in alert_message(event, Preferences()).text
+    assert "Price from" not in alert_message(event, Preferences()).text
 
 
 def test_switches_tune_built_in_styles_but_a_custom_template_states_its_own_content(flight_url):
@@ -367,7 +385,8 @@ def test_compact_flight_list_groups_a_route_and_marks_the_low_with_fire():
         monitor("1430", 16400, 16400),
         monitor("1066", 26900, 25500, origin="DEN", destination="DAL", status="paused"),
     ]
-    lines, count = flight_list(flights, Preferences(), TODAY)
+    lines, count, footnote = flight_list(flights, Preferences(), TODAY)
+    assert footnote is None
     assert count == 3
     assert plain_text(lines).split("\n") == [
         "🛫 DEN → DFW · Jan 10",
@@ -457,7 +476,7 @@ def test_custom_list_templates_choose_their_own_heading_and_row():
             "flight_row": "{flights}: {price_short}[ {low_note}]",
         },
     )
-    lines, _ = flight_list([monitor("1429", 16400, 16400), monitor("1430", 20000, 16400)], prefs)
+    lines = flight_list([monitor("1429", 16400, 16400), monitor("1430", 20000, 16400)], prefs).lines
     assert plain_text(lines).split("\n") == [
         "DEN → DFW",
         "WN 1429: $164 🔥 at the low",
@@ -471,9 +490,80 @@ def test_custom_list_templates_choose_their_own_heading_and_row():
     assert rows([monitor("1429", 16400, 16400)], bare) == ["WN 1429: $164 🔥 at the low"]
 
 
+def noted(*args, **extra):
+    """A flight whose latest price may be for a Basic fare."""
+    flight = monitor(*args, **extra)
+    flight["latest"]["fare_note"] = MAY_BE_BASIC
+    return flight
+
+
+@pytest.mark.parametrize("style", sorted(PRESETS))
+def test_a_list_marks_the_prices_that_may_be_for_a_basic_fare(style):
+    flights = [monitor("1429", 24200, 24200), noted("1430", 19200, 18900)]
+    listed = flight_list(flights, Preferences(telegram_style=style), TODAY)
+    text = plain_text(listed.lines)
+    assert text.count("*") == 1 and "WN 1430" in text.split("$192*")[0].split("\n")[-1]
+    assert listed.footnote == "* may be Basic"
+    # A list that holds no such price, or stops before it, has nothing to explain.
+    assert flight_list(flights[:1], Preferences(telegram_style=style), TODAY).footnote is None
+    assert flight_list(flights, Preferences(telegram_style=style), TODAY, budget=1).footnote is None
+
+
+@pytest.mark.parametrize(
+    ("row", "shown", "footnote"),
+    [
+        ("{flights} {price} {low_note}", "WN 1430 USD 192.00* (low $189)", "* may be Basic"),
+        # A row that shows only the low says it about that.
+        ("{flights} {low_short}", "WN 1430 $189*", "* may be Basic"),
+        ("{flights} {low}", "WN 1430 USD 189.00*", "* may be Basic"),
+        ("{flights} {low_note}", "WN 1430 (low $189)*", "* may be Basic"),
+        ("{flights} {low_status}", "WN 1430 Lowest $189*", "* may be Basic"),
+        # Wording that says it itself needs no mark, and none is left without its meaning.
+        ("{flights} {price_short}[ ({fare_note})]", "WN 1430 $192 (may be Basic)", None),
+        ("{flights} {route}", "WN 1430 DEN → DFW", None),
+    ],
+)
+def test_a_list_in_an_account_s_own_wording_says_which_prices_may_be_basic(row, shown, footnote):
+    prefs = Preferences(
+        telegram_style="custom", telegram_templates={"flight_group": "", "flight_row": row}
+    )
+    listed = flight_list([noted("1430", 19200, 18900)], prefs, TODAY)
+    assert (plain_text(listed.lines), listed.footnote) == (shown, footnote)
+
+
+def test_an_alert_in_any_wording_says_what_changes_the_meaning_of_its_price(flight_url):
+    event = alert(flight_url, fare_name=None, fare_note=MAY_BE_BASIC)
+    late = NOW + OLD_PRICE_SECONDS
+
+    def text(template, now=NOW):
+        prefs = Preferences(telegram_style="custom", telegram_templates={"new_low": template})
+        message = alert_message(event, prefs, now=now)
+        return message.text, message.html
+
+    # Wording saved before there was anything to say gets it as a last line.
+    assert text("{route} **{price_short}**") == (
+        "DEN → DFW $246\nMay be Basic",
+        "DEN → DFW <b>$246</b>\n<i>May be Basic</i>",
+    )
+    assert text("{route} {price_short}", late)[0].split("\n") == [
+        "DEN → DFW $246",
+        "May be Basic",
+        "Price from 11/06/2026 8:00 AM UTC",
+    ]
+    # Wording that says it, in one way or another, stays as it is.
+    assert text("{price_short} {fare_note} {late_note}", late)[0] == (
+        "$246 may be Basic Price from 11/06/2026 8:00 AM UTC"
+    )
+    for own in ("{observed}", "{observed_short}"):
+        assert text("{price_short}, {fare_note}, " + own, late)[0].count("11/06/2026") == 1
+    # And with nothing to say there is no line at all.
+    event["observation"]["fare_note"] = None
+    assert text("{route} {price_short}")[0] == "DEN → DFW $246"
+
+
 def test_a_list_stops_before_the_flight_that_would_not_fit_its_budget():
     flights = [monitor(str(1400 + index), 32900, 24500) for index in range(40)]
-    lines, count = flight_list(flights, DETAILED, TODAY, budget=600)
+    lines, count, _ = flight_list(flights, DETAILED, TODAY, budget=600)
     assert 1 < count < 40
     assert len(plain_text(lines)) <= 600
     # The next page starts with the first flight that was left out.
@@ -481,7 +571,7 @@ def test_a_list_stops_before_the_flight_that_would_not_fit_its_budget():
     assert following[1].startswith(f"WN {1400 + count}")
     assert f"WN {1400 + count}" not in plain_text(lines)
     # One flight is always shown, however small the budget.
-    assert flight_list(flights, DETAILED, TODAY, budget=1)[1] == 1
+    assert flight_list(flights, DETAILED, TODAY, budget=1).count == 1
     # A row an account wrote far too long is replaced by the default one, never cut short.
     long = Preferences(
         telegram_style="custom",
@@ -684,9 +774,12 @@ def test_samples_show_wording_where_details_are_added_or_missing():
         "🔥 New low · $191 (was $199)",
         "DEN → DFW · Feb 26 · UA 414",
     ]
-    # Only an alert that arrives late says when its price was checked.
-    assert "Checked" not in sample("new_low").text
-    assert sample("new_low", "late").text.split("\n")[-1] == "Checked 11/06/2026 7:35 AM UTC"
+    assert sample("new_low", "noted").text.split("\n")[0] == (
+        "🔥 New low · $191 · may be Basic (was $199)"
+    )
+    # Only an alert about an older price says when that was read.
+    assert "Price from" not in sample("new_low").text
+    assert sample("new_low", "late").text.split("\n")[-1] == "Price from 11/06/2026 7:35 AM UTC"
     assert sample("flight_list", "late").text == sample("flight_list").text
     assert sample("flight_list").text.split("\n") == [
         "🛫 DEN → DFW · Feb 26",
@@ -694,6 +787,9 @@ def test_samples_show_wording_where_details_are_added_or_missing():
         "• UA 414 3:50→6:54 PM · $191 🔥 at the low",
         "• UA 1832 7:40→10:41 PM · $269 (low $219) · Paused",
     ]
+    noted_list = sample("flight_list", "noted").text.split("\n")
+    assert noted_list[2] == "• UA 414 3:50→6:54 PM · $191* 🔥 at the low"
+    assert noted_list[-2:] == ["", "* may be Basic"]
     by_price = Preferences(telegram_list_order="price")
     assert [
         line.split(" ")[2] for line in sample("flight_list", prefs=by_price).text.split("\n")[1:]
@@ -804,7 +900,7 @@ def test_diagnostic_notices_use_plain_words_and_name_the_code_once():
     )
     assert failing.text.split("\n")[:2] == ["⚠️ Price checks are failing", "DEN → DFW · 01/10/2027"]
     assert "The last 5 checks could not finish." in failing.text
-    assert "The latest check failed because the page took too long to load." in failing.text
+    assert "The latest check failed because the answer took too long." in failing.text
     assert "Last verified price recorded at 11/06/2026 8:00 AM UTC." in failing.text
     assert failing.text.count("timeout") == 1 and "diagnostic notices are on" in failing.text
     assert failing.reply_markup["inline_keyboard"][0][0]["text"] == "Open Fareflare"

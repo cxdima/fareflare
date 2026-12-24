@@ -54,6 +54,9 @@ recorded price is marked `🔥 at the low`; otherwise the line shows that low:
 • UA 414 3:50→6:54 PM · $191 🔥 at the low
 ```
 
+A price that may be for a Basic fare when your link leaves those out has a `*` after it,
+and the last line says what that means: `* may be Basic`.
+
 With two or more flights, **Sort by price** puts the cheapest flight of each route
 and day first, and **Sort by departure** returns to the earliest. The choice is saved
 for the account, so the next list and the flight picker use it too.
@@ -62,7 +65,8 @@ A long list comes in pages: **Next flights** shows the rest. Choose **Manage a
 flight** and then the flight (or **Manage this flight** when there is only one) to
 see its latest observed price and check time. **Recent prices** shows ten readings
 per page; **Earlier prices** loads more. The lowest price shown there applies only
-to the readings on that page.
+to the readings on that page. Both say when a price was read if that was ten minutes or
+more before its check.
 
 - **Pause watching** suspends tracking; **Resume watching** starts it again.
 - **Retry collection** appears when collection is blocked and schedules another attempt.
@@ -98,7 +102,7 @@ Rule changes apply to future observations.
 `/settings` offers silent Telegram notifications, global muting and **Message
 style**: Compact or Detailed, shown with an example that follows each choice. Under
 the styles, the same menu switches the details the chosen style includes (flight
-numbers and times; for Detailed also the fare name and the time of the check) and
+numbers and times; for Detailed also the fare name and the time of the price) and
 the buttons under alerts; a ✓ marks what is on.
 Your own wording is written in
 [Account settings](ACCOUNT_PREFERENCES.md#message-styles-and-templates) and then
@@ -110,9 +114,10 @@ options, in [Account settings](ACCOUNT_PREFERENCES.md#quiet-hours).
 
 Alerts open with what happened and the price (`🔥 New low · $191 (was $199)`),
 followed by the route, day, flight and its times. The detailed style adds the
-airline, flight length, fare and the time of the check in your saved time zone;
+airline, flight length, fare and the time of the price in your saved time zone;
 without a saved zone, Telegram uses UTC. An alert that arrives ten minutes or more
-after its price was checked says when the check was made, in either style.
+after its price was read says when that was, in either style. A price that may be for a
+Basic fare, when the link leaves those out, says `may be Basic`.
 Validated flight and dashboard links appear as buttons, without long URLs or
 internal IDs in the message body. The website preview uses sample data and
 noninteractive button labels; it does not send messages.

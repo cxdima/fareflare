@@ -17,6 +17,7 @@ from fareflare.credentials import RateLimited
 from fareflare.limits import FLIGHTS, ROUTE_SEARCHES, supported
 from fareflare.product_config import ProductConfig
 from fareflare.service import MonitoringService, Reading
+from fareflare.sources import GOOGLE, SKIPLAGGED
 
 PASSWORD = "my development passphrase"
 REPLACEMENT = "my replacement passphrase"
@@ -43,8 +44,24 @@ def test_default_product_is_free_open_and_bounded():
             "route_searches": supported(ROUTE_SEARCHES),
         },
         "registration_mode": "open",
-        "limits": {"monitors": 100, "min_interval_seconds": 600, "global_targets": 100},
+        "limits": {"monitors": 100, "min_interval_seconds": 300, "global_targets": 100},
+        # Where prices come from, and how often each place is asked at most.
+        "sources": [
+            {
+                "name": "Skiplagged",
+                "flights": SKIPLAGGED.flights(searches=False),
+                "min_interval_seconds": 300,
+            },
+            {
+                "name": "Google Flights",
+                "flights": GOOGLE.flights(searches=False),
+                "min_interval_seconds": 600,
+            },
+        ],
+        "old_price_seconds": 600,
     }
+    slow = ProductConfig(min_interval_seconds=1800).public()["sources"]
+    assert [source["min_interval_seconds"] for source in slow] == [1800, 1800]
     assert ProductConfig.from_env({"FAREFLARE_SEARCH_ENABLED": "true"}).search_enabled is True
     with pytest.raises(ValueError):
         ProductConfig.from_env({"FAREFLARE_SEARCH_ENABLED": "maybe"})

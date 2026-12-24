@@ -45,7 +45,8 @@ def make_server(api_url: str, api_key: str, transport=None) -> MCPServer:
             "Manage persistent flight monitors. Prices include observation timestamps; "
             "pending monitors have no validated observation. Monitoring runs independently "
             "of this connection when a worker is running. Stale or blocked collection is explicit. "
-            "Amounts use currency minor units, and lows mean lowest observed since tracking began."
+            "Amounts use currency minor units. low_minor is the lowest total this monitor has "
+            "recorded since low_since, among prices with the latest one's fare_note."
         ),
     )
 
@@ -91,7 +92,7 @@ def make_server(api_url: str, api_key: str, transport=None) -> MCPServer:
         notify_rebounds: bool = False,
         webhook_id: str | None = None,
     ) -> dict[str, Any]:
-        """Create a selected-flight monitor, optionally bound to a verified webhook. Reuse the request key on retries. Leave interval_seconds out to check every ten minutes."""
+        """Create a selected-flight monitor, optionally bound to a verified webhook. Reuse the request key on retries. Leave interval_seconds out for the default; the monitor's own interval_seconds says how often it is checked."""
         return await call(
             "POST",
             "v1/monitors",

@@ -5,7 +5,13 @@ import { RegionalFormat } from '../../core/regional-format';
 import type { AdminFlight, AdminFlights } from '../../core/types';
 import { ActionState } from '../shared/action-state';
 import { flightNumbers } from '../shared/presentation';
-import { flightStateLabels, flightStateTone, routeOf, tripShape } from './admin-labels';
+import {
+  flightStateLabels,
+  flightStateTone,
+  routeOf,
+  sourceLabels,
+  tripShape,
+} from './admin-labels';
 
 /** Every flight the service checks, once per itinerary, with who watches it. */
 @Component({
@@ -23,6 +29,7 @@ export class AdminFlightsComponent implements OnInit {
   readonly action = new ActionState();
   readonly stateLabels = flightStateLabels;
   readonly stateTone = flightStateTone;
+  readonly sourceLabels = sourceLabels;
   readonly routeOf = routeOf;
   readonly tripShape = tripShape;
   readonly flightNumbers = flightNumbers;

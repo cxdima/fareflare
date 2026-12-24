@@ -13,6 +13,7 @@ from pathlib import Path
 
 from fareflare.links import import_link
 from fareflare.service import COLLECTING, MonitoringService, Reading
+from fareflare.sources import GOOGLE, SKIPLAGGED, SOURCES, source_of
 from fareflare.store import SQLiteStore
 from fareflare.worker import add_period_option
 
@@ -98,10 +99,13 @@ def main(argv: list[str] | None = None) -> None:
         "demo", help="Replay explicitly synthetic prices without network access"
     )
     replay.add_argument("--fixture", type=Path, default=Path("examples/demo.json"))
-    quote = sub.add_parser(
-        "quote", help="Check a public selected-flight price in a fresh anonymous browser"
-    )
+    quote = sub.add_parser("quote", help="Check the price of one link's flights now")
     quote.add_argument("url", nargs="?", help="Defaults to the example itinerary when omitted")
+    quote.add_argument(
+        "--source",
+        choices=[source.name for source in SOURCES],
+        help="Where to ask; leave it out for the source the worker checks these flights with",
+    )
     collect = sub.add_parser(
         "collect-once", help="Collect due local monitors once and queue alerts; no delivery"
     )
@@ -135,6 +139,7 @@ def main(argv: list[str] | None = None) -> None:
         from fareflare.public_browser import PublicGoogleFlightsProvider
         from fareflare.public_quotes import QuoteUnavailable, collection_refusal
         from fareflare.refusals import LinkRefused
+        from fareflare.skiplagged import SkiplaggedFares
 
         url = args.url or json.loads(Path("examples/demo.json").read_text())["url"]
         try:
@@ -155,10 +160,13 @@ def main(argv: list[str] | None = None) -> None:
                 )
             )
             raise SystemExit(2) from None
+        provider = (
+            SkiplaggedFares()
+            if (args.source or source_of({"spec": target}).name) == SKIPLAGGED.name
+            else PublicGoogleFlightsProvider(args.chrome_binary, args.chromedriver)
+        )
         try:
-            reading = PublicGoogleFlightsProvider(args.chrome_binary, args.chromedriver).collect(
-                target
-            )
+            reading = provider.collect(target)
         except QuoteUnavailable as exc:
             print(json.dumps({"ok": False, "error": exc.code}))
             raise SystemExit(2) from None
@@ -192,6 +200,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "worker":
         from fareflare.health import record_run
         from fareflare.public_browser import PublicGoogleFlightsProvider
+        from fareflare.skiplagged import SkiplaggedFares
         from fareflare.webhooks import RoutedSink
         from fareflare.worker import Worker
 
@@ -200,6 +209,7 @@ def main(argv: list[str] | None = None) -> None:
             service,
             PublicGoogleFlightsProvider(args.chrome_binary, args.chromedriver),
             sink,
+            fares=SkiplaggedFares(),
         ).tick(max_targets=args.limit, period_seconds=args.period)
         # The status page reads the same record a scheduled worker writes.
         record_run(service.store, int(time.time()), result)
@@ -213,10 +223,15 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args.command == "collect-once":
         from fareflare.public_browser import PublicGoogleFlightsProvider
+        from fareflare.skiplagged import SkiplaggedFares
 
-        result = service.collect_due(
-            PublicGoogleFlightsProvider(args.chrome_binary, args.chromedriver), args.limit
-        )
+        browser = PublicGoogleFlightsProvider(args.chrome_binary, args.chromedriver)
+        result: dict[str, int] = {}
+        with SkiplaggedFares().batch() as searches:
+            for source, provider in ((SKIPLAGGED, searches), (GOOGLE, browser)):
+                batch = service.collect_batch(provider, args.limit, source=source)
+                for key, value in batch.counts.items():
+                    result[key] = result.get(key, 0) + value
         result["events_processed"] = service.process_events()
         print(json.dumps(result))
         return

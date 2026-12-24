@@ -37,11 +37,12 @@ Before pushing, as the change requires:
   read-only plan, `PYTHONPATH=src .venv/bin/python -m fareflare.reidentify --table
   gfpt-next-production`, must say the migration is [done](../../../docs/OPERATIONS.md#when-the-migration-is-done). If it does
   not, this is an identity-changing release: see below.
-- **Intake or collection** (`links.py`, `search_links.py`, `limits.py`, `public_browser.py`,
-  `public_quotes.py`, Selenium, the browser base, `awslambdaric`): one live quote in the new
-  worker image (CONTRIBUTING.md), through the address the importer writes. A refusal from
-  Google (`provider_error`, a challenge) is about Google, not the image: run the same
-  quote with the deployed image to tell them apart.
+- **Intake or collection** (`links.py`, `search_links.py`, `limits.py`, `sources.py`,
+  `skiplagged.py`, `public_browser.py`, `public_quotes.py`, Selenium, the browser base,
+  `awslambdaric`): one live quote in the new worker image from each source the change
+  touches (`quote --source skiplagged` or `google`, CONTRIBUTING.md), through the address
+  the importer writes. A refusal from Google (`provider_error`, a challenge) is about
+  Google, not the image: run the same quote with the deployed image to tell them apart.
 
 ```bash
 scripts/release/push.sh       # skips images production already runs; tfvars only after verified pushes
@@ -71,8 +72,8 @@ PYTHONPATH=src .venv/bin/python scripts/release/watch.py --since "$(cat $R/appli
 
 - Read the `FAILURES:` line itself. Counting lines with "FAIL" also counts `FAILURES: none`.
 - `watch.py` runs up to 25 minutes, so start it in the background. For a change to check
-  timing, use `--prices 3` and compare the gaps with the interval and retry it prints.
-- `scripts/release/state.py` prints one line per itinerary (due, interval, failures, lease)
+  timing, use `--prices 3` and compare the gaps with each flight's interval and retry.
+- `scripts/release/state.py` prints one line per itinerary (source, due, interval, failures, lease)
   whenever production's checks need a look.
 
 Report to the maintainer: what went out, the smoke and watch lines, and the rollback.
@@ -95,6 +96,10 @@ terraform -chdir=infra plan -no-color -out="$PWD/$R/rollback.tfplan"   # the ima
 terraform -chdir=infra apply -no-color "$PWD/$R/rollback.tfplan"       # with the go-ahead
 .venv/bin/python scripts/release/smoke.py
 ```
+
+Before going back to a release from before `skiplagged.py`, run `admin_cli change-interval
+300 600` (docs/OPERATIONS.md, Price sources): that release would open Google Flights every
+five minutes for each flight that asks for it.
 
 Each image repository keeps its newest ten images, so a rollback can reach ten releases
 back. Rolling back images does not undo a data migration: after an identity-changing

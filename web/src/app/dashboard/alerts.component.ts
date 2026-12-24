@@ -11,7 +11,7 @@ import { RegionalFormat } from '../core/regional-format';
 import type { Alert, Page } from '../core/types';
 import { WorkspaceFacade } from './workspace.facade';
 import { ActionState } from './shared/action-state';
-import { reasonLabel, routeName, statusLabel } from './shared/presentation';
+import { readEarlier, reasonLabel, routeName, statusLabel } from './shared/presentation';
 
 @Component({
   selector: 'ff-alerts',
@@ -31,6 +31,11 @@ export class AlertsComponent {
   readonly timestamp = this.regional.timestamp;
   readonly reasonLabel = reasonLabel;
   readonly statusLabel = statusLabel;
+  /** When an alert's price was read, if that was well before its check. */
+  readEarlier(item: Alert): number | null {
+    const { session } = this.workspace;
+    return readEarlier(item.observation, session.config()?.old_price_seconds);
+  }
   constructor() {
     // Loads once, and again whenever someone presses Refresh in the header.
     effect(() => {

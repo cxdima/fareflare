@@ -26,7 +26,7 @@ variable "webhook_delivery_enabled" {
 }
 
 variable "worker_max_targets" {
-  description = "Maximum due targets per bounded invocation; compatible targets reuse Chrome."
+  description = "Most flights one run checks at Google Flights; compatible ones reuse the browser. Those priced by Skiplagged's search do not count."
   type        = number
   default     = 1
   validation {

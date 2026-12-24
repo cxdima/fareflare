@@ -57,7 +57,7 @@ export class PriceStripComponent {
       view.low === view.high
         ? `every recorded total was ${this.regional.money(view.low, currency)}`
         : `lowest ${this.regional.money(view.low, currency)}, highest ${this.regional.money(view.high, currency)}`;
-    const gaps = view.gaps ? ' Hatched bars are times with no recorded price.' : '';
+    const gaps = view.gaps ? ' Hatched bars are times with no price to compare.' : '';
     return `Recorded prices since ${this.regional.timestamp(view.first.observed_at)}: ${range}.${gaps}`;
   });
 

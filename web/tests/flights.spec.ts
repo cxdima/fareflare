@@ -33,6 +33,28 @@ async function flights(page: Page, items: () => unknown[]) {
   return reads;
 }
 
+test('a price read well before its check says how old it is', async ({ page }) => {
+  await page.clock.setFixedTime(now * 1000);
+  await mock(page);
+  const checked = { ...observation, observed_at: now - 60 };
+  await flights(page, () => [
+    watched('a', { latest: { ...checked, priced_at: now - 60 - 40 * 60 } }),
+    watched('b', { latest: { ...checked, priced_at: now - 60 - 599 } }),
+    watched('c', { latest: { ...checked, priced_at: null } }),
+  ]);
+  await page.goto('/app');
+  const prices = page.locator('.ticket-price');
+  await expect(prices).toHaveCount(3);
+  await expect(prices.nth(0)).toContainText('Checked 1 minute ago');
+  const read = prices.nth(0).locator('.ticket-observation').nth(1);
+  await expect(read).toContainText('Price from 41 minutes ago');
+  // The exact moment is there for a pointer and for a screen reader, as it is for the check.
+  await expect(read).toHaveAttribute('title', /\d{1,2}:\d{2}/);
+  await expect(read.locator('.visually-hidden')).toContainText(/\d{1,2}:\d{2}/);
+  await expect(prices.nth(1)).not.toContainText('Price from');
+  await expect(prices.nth(2)).not.toContainText('Price from');
+});
+
 test('a flight says how its price stands against the lowest recorded and when it was checked', async ({
   page,
 }) => {
@@ -46,10 +68,13 @@ test('a flight says how its price stands against the lowest recorded and when it
     watched('c', { low_minor: observation.amount_minor, created_at: now - 3600 }),
     // An older service that does not report a low yet.
     watched('d', { created_at: undefined }),
+    // The latest price is of a kind first recorded two days ago, or not recorded at all.
+    watched('e', { low_minor: observation.amount_minor, low_since: now - 2 * DAY }),
+    watched('f', { low_minor: null, low_since: null }),
   ]);
   await page.goto('/app');
   const cards = page.getByRole('article');
-  await expect(cards).toHaveCount(4);
+  await expect(cards).toHaveCount(6);
   const since = day(now - 6 * DAY);
   await expect(cards.nth(0).getByText(`Lowest since ${since}`, { exact: true })).toBeVisible();
   await expect(
@@ -57,6 +82,10 @@ test('a flight says how its price stands against the lowest recorded and when it
   ).toBeVisible();
   await expect(cards.nth(2).getByText(/Low(est)? since/)).toHaveCount(0);
   await expect(cards.nth(3).getByText(/Low(est)? since/)).toHaveCount(0);
+  await expect(
+    cards.nth(4).getByText(`Lowest since ${day(now - 2 * DAY)}`, { exact: true }),
+  ).toBeVisible();
+  await expect(cards.nth(5).getByText(/Low(est)? since/)).toHaveCount(0);
 
   // A glanceable age, with the exact moment one hover or one screen-reader phrase away.
   const checked = cards.nth(0).locator('.ticket-observation');
@@ -202,11 +231,7 @@ test('the first price of a new flight appears without pressing Refresh', async (
   ]);
   await page.goto('/app');
   await expect(page.getByText('Awaiting first check', { exact: true })).toBeVisible();
-  await expect(
-    page.getByText(
-      'The first price usually arrives within a few minutes. This page updates by itself.',
-    ),
-  ).toBeVisible();
+  await expect(page.getByText('This page updates by itself.', { exact: true })).toBeVisible();
   const before = reads.count;
 
   await page.clock.runFor(11000);
@@ -220,6 +245,22 @@ test('the first price of a new flight appears without pressing Refresh', async (
   // With a price on the page the quick checks stop; the ordinary refresh takes over.
   await page.clock.runFor(30000);
   expect(reads.count).toBe(before + 1);
+});
+
+test('a flight that got no price from a check is not said to await its first', async ({ page }) => {
+  await mock(page);
+  const none = { status: 'pending', latest: null, created_at: now - 3 * 3600 };
+  const failed = { ...none, last_error: 'provider_error', collection_status: 'retrying' };
+  await flights(page, () => [
+    watched('b', { ...failed, collection_failures: 12 }),
+    watched('c', { ...failed, collection_failures: 1 }),
+    watched('d', { ...none, status: 'paused' }),
+  ]);
+  await page.goto('/app');
+  await expect(page.getByText('No price yet', { exact: true })).toHaveCount(3);
+  await expect(page.getByText('Awaiting first check')).toHaveCount(0);
+  await expect(page.getByText('This page updates by itself.')).toHaveCount(0);
+  await expect(page.getByText(/The last check could not finish/)).toHaveCount(1);
 });
 
 test('an old pending flight does not keep the page checking every few seconds', async ({

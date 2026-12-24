@@ -12,9 +12,11 @@ flowchart LR
     API --> Store[(SQLite or DynamoDB)]
     Schedule[Scheduler] --> Worker[Bounded worker]
     Store --> Worker
+    Worker --> Search[Skiplagged search]
     Worker --> Browser[Google Flights collector]
     Browser --> Evidence[Quote validation]
-    Evidence --> Events[Observation and event transaction]
+    Search --> Events[Observation and event transaction]
+    Evidence --> Events
     Events --> Rules[Per-monitor alert policies]
     Rules --> Outbox[Durable delivery outbox]
     Outbox --> Channels[Inbox, Telegram, or webhook]
@@ -28,6 +30,8 @@ flowchart LR
 | `service.py` | Monitoring facade, lifecycle, collection, and event evaluation |
 | `accounts.py`, `oauth.py`, `portal.py` | Account lifecycle, authorization, sessions, HTTP interface |
 | `preferences.py`, `api_reference.py` | Validated account settings, plain-text message rendering, shared script-free reference |
+| `sources.py`, `collection_limits.py` | Which source checks a flight, how often, and the pause each source asks for |
+| `skiplagged.py` | One search, and the one flight in its answer that is the target's own |
 | `public_browser.py`, `public_quotes.py` | Browser lifecycle, supported capabilities, quote extraction and validation |
 | `store.py` | SQLite and DynamoDB transactions, indexes, leases, retention |
 | `outbox.py`, `webhooks.py`, `product_telegram.py` | Ordered durable delivery and channel adapters |
@@ -48,12 +52,15 @@ unknown encoded constraints must not be stripped merely to improve deduplication
 Only a quote matching the complete target becomes an observation. A selected
 round-trip total must cover both directions. A two-adult total is read directly,
 not calculated by multiplying a one-adult price. Basic Economy and a fare excluding
-Basic are different comparisons. Prices use integer minor units with an explicit
+Basic are different comparisons: Skiplagged's price for a flight whose link excludes
+Basic carries the note `may be Basic`, and each monitor keeps a separate low for prices
+with that note and without it. Prices use integer minor units with an explicit
 currency; JPY does not use the same scale as USD.
 
-`observed_at` means when Fareflare observed the offer. It does not establish when
-an airline changed inventory. An observed low is the lowest accepted observation
-since monitoring began. Polling cannot detect every change between checks.
+`observed_at` means when Fareflare observed the offer. A source can answer with a price
+it read earlier; `priced_at` is that time when the source gives it. Neither establishes
+when an airline changed inventory. An observed low is the lowest accepted observation of
+its kind since monitoring began. Polling cannot detect every change between checks.
 
 The collector rejects unsupported inputs explicitly. See the
 [supported-flight table](FAREFLARE.md) and redacted [provider research](research/).

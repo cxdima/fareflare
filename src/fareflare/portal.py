@@ -233,6 +233,7 @@ def create_portal(
         limiter=limiter,
         live_collection=True,
         public_url=config.public_url,
+        route_searches=config.search_enabled,
     )
     app.title = config.product_name + " API"
     # Use the same script-free API reference with the portal navigation and stylesheet.

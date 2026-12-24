@@ -12,9 +12,10 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from html import escape
 
-from fareflare.contracts import RETRY_SECONDS
+from fareflare.contracts import MAY_BE_BASIC, OLD_PRICE_SECONDS, RETRY_SECONDS
 from fareflare.limits import FLIGHTS, ROUTE_SEARCHES, supported
 from fareflare.product_config import ProductConfig
+from fareflare.sources import GOOGLE, SKIPLAGGED
 
 GITHUB_URL = "https://github.com/cxdima/fareflare"
 PUBLISHED = "2026-11-05"
@@ -65,17 +66,30 @@ class Page:
 def public_pages(config: ProductConfig) -> tuple[Page, ...]:
     """Keep factual capability and capacity copy tied to runtime configuration."""
     minutes = config.min_interval_seconds // 60
+    slower = max(config.min_interval_seconds, GOOGLE.interval_seconds) // 60
     retry = RETRY_SECONDS // 60
+    old = OLD_PRICE_SECONDS // 60
+    searches = config.search_enabled
+    sources = (
+        f"Prices come from {SKIPLAGGED.label}’s flight search "
+        f"({SKIPLAGGED.flights(searches=searches)}) and from {GOOGLE.label} "
+        f"({GOOGLE.flights(searches=searches)})."
+    )
     retry_schedule = (
-        f"A single failed check is tried again {retry} minutes later. "
-        f"If Google keeps refusing checks across flights, Fareflare checks one flight every "
-        f"{retry} minutes until it verifies a price. Accounts take turns, starting with "
-        "the oldest due flight in each account. Each flight may wait longer."
+        f"{sources} A flight priced on Google Flights is checked no more often than every "
+        f"{slower} minutes, and a single failed check there is tried again {retry} minutes "
+        "later. If Google keeps refusing checks, Fareflare checks one of the flights it prices "
+        f"there every {retry} minutes until it verifies a price. Accounts take turns, starting "
+        "with the oldest due flight in each account, so each of those flights may wait longer."
+    )
+    low = (
+        "An observed low is the lowest eligible price recorded since monitoring began, "
+        f"counted separately for prices marked “{MAY_BE_BASIC}”."
     )
     access = "open" if config.registration_mode == "open" else "closed"
     route_status = (
         "Route searches are on here."
-        if config.search_enabled
+        if searches
         else "Route searches are off here; choose your flights instead."
     )
     return (
@@ -91,7 +105,7 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                     "Start with your flight link",
                     (
                         "Copy a supported Google Flights link and add it to your monitors. Watch chosen flights, or compare flights on a supported route search.",
-                        "Fareflare checks public prices with its own browser. You do not need to share access to your Google account.",
+                        f"Fareflare checks public prices. {sources} You do not need to share access to your Google account.",
                     ),
                 ),
                 Section(
@@ -134,14 +148,14 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                     "Access and capacity",
                     (
                         f"Hosted access is currently free and {access}. Each account can keep {config.monitor_limit} monitors, with a minimum requested interval of {minutes} minutes. {retry_schedule}",
-                        "An observed low is the lowest eligible price recorded since monitoring began. Fareflare cannot guarantee the market’s lowest price or catch changes that happen entirely between checks.",
+                        f"{low} Fareflare cannot guarantee the market’s lowest price or catch changes that happen entirely between checks.",
                     ),
                 ),
                 Section(
                     "Open source",
                     (
                         "The project is available under the MIT license. Inspect the code, report a problem, contribute a change, or run your own instance. Dependencies retain their own licenses.",
-                        "Fareflare collects prices using its own browser infrastructure rather than a paid flight-data subscription. Self-hosting still requires computing resources.",
+                        "Fareflare collects prices from public sources, with its own browser where one is needed, rather than from a paid flight-data subscription. Self-hosting still requires computing resources.",
                     ),
                     links=(
                         Link("Source and contributions", GITHUB_URL),
@@ -151,7 +165,7 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                 Section(
                     "Independent flight monitoring",
                     (
-                        "Fareflare is independent of Google, airlines, and booking agencies. It does not sell tickets. Confirm the itinerary, fare conditions, and current price with your booking provider before purchasing.",
+                        "Fareflare is independent of Google, Skiplagged, airlines, and booking agencies. It does not sell tickets. Confirm the itinerary, fare conditions, and current price with your booking provider before purchasing.",
                     ),
                 ),
             ),
@@ -175,14 +189,15 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                 Section(
                     "Start with the observation time",
                     (
-                        "Fareflare records a price only after checking the flight identity, passenger context, and eligible fare. The observation timestamp tells you when that comparison happened. It is not a live reservation or a promise that the same fare remains available.",
+                        "Fareflare records a price only when it is for the flights or route and the number of passengers you chose. The observation timestamp tells you when that check happened. It is not a live reservation or a promise that the same fare remains available.",
+                        f"Skiplagged can answer a check with a price it read earlier, sometimes more than an hour before. When that was {old} minutes or more before the check, the flight and its price history show both times, and an alert gives the time the price was read.",
                         f"The current minimum requested interval is {minutes} minutes. {retry_schedule} If a fare falls and rebounds entirely between successful checks, Fareflare cannot report the unseen price.",
                     ),
                 ),
                 Section(
                     "A new low has a starting point",
                     (
-                        "An observed low means the lowest eligible price recorded since this monitor started. It does not describe all previous fares, every airline, or every booking source in the market.",
+                        f"{low} It does not describe all previous fares, every airline, or every booking source in the market.",
                         "Watching chosen flights compares the same flights over time. A route search can find a different flight as the cheapest. Open the observed offer and check the flight number and times before deciding.",
                     ),
                 ),
@@ -190,14 +205,15 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                     "Explore the observations behind the price",
                     (
                         "Open Price history on a monitor and choose All loaded, Past 7 days, or Past 30 days. The latest, lowest, highest, and change figures apply only to loaded observations within that range. Load earlier observations when available to extend the comparison. Lowest in view is not a claim about every price the monitor has ever recorded.",
-                        "The chart places prices at their observation times and stops its line across gaps longer than twice the requested check interval. It does not estimate prices for missed checks. The table shows the recorded totals and, for route searches, the matching flight when recorded.",
-                        "Export CSV saves the rows currently in view, most recent first, with UTC timestamps and amounts in integer minor units. For USD, 19100 means $191.00; for JPY, 19100 means 19,100 yen. The currency and fare fields help you compare like for like.",
+                        "The chart places prices at their observation times and stops its line where they are further apart than twice the requested check interval. It does not estimate prices for missed checks. The table shows the recorded totals and, for route searches, the matching flight when recorded.",
+                        "Export CSV saves the rows currently in view, most recent first, with amounts in integer minor units and UTC times: when each check was made and, if the source says so, when it had read the price. For USD, 19100 means $191.00; for JPY, 19100 means 19,100 yen. The currency and fare fields help you compare like for like.",
                     ),
                 ),
                 Section(
                     "Compare the same thing",
                     (
                         "Look at the currency, passenger count, fare name, and whether the displayed amount is the trip total. Two offers with different baggage or ticket conditions are not interchangeable just because their headline prices look close.",
+                        f"Skiplagged’s search gives a flight’s cheapest economy ticket, whichever kind that is. If your link leaves Basic fares out, such a price is marked “{MAY_BE_BASIC}”, and it is compared only with other prices marked the same way.",
                         "The supported route-search mode excludes Basic fares. That is one explicit selection rule, not a claim that every included fare has the same baggage, change, or refund terms. Read the airline’s actual conditions before booking.",
                     ),
                     bullets=(
@@ -381,7 +397,7 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                     "What this page reports",
                     (
                         "Fareflare records each scheduled price-check run. This page shows when checks last ran, how many of the last 24 hours' checks recorded a price, and how many alerts were sent.",
-                        f"{retry_schedule} The page reports trouble when checks stop running or most of them fail.",
+                        f"{retry_schedule} The page reports trouble when checks stop running, or when many checks at one source fail or have to wait.",
                     ),
                 ),
             ),
@@ -405,7 +421,7 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                     "Connections you choose",
                     (
                         "Connecting Telegram associates your private Telegram chat with your Fareflare account so you can manage flights and receive alerts. Button actions and pending confirmations expire after 15 minutes. Command replies may be retained for up to two days to retry failed delivery; storage cleanup can occur later. Registering a webhook stores its endpoint and delivery configuration, including a signing secret needed to sign events.",
-                        "Fareflare uses AWS for hosting and storage, and Amazon SES to send account email. Google Flights is contacted to collect public prices; Telegram is contacted if you connect the bot. A configured webhook receives the events you route to it. Fareflare does not require your Google account credentials.",
+                        "Fareflare uses AWS for hosting and storage, and Amazon SES to send account email. Skiplagged is asked for a flight’s public price with its airports, date, airline, number of travelers and currency, and Google Flights is opened with what your link says about the trip. Neither is told anything about you or your account. Telegram is contacted if you connect the bot. A configured webhook receives the events you route to it. Fareflare does not require your Google account credentials.",
                     ),
                 ),
                 Section(
@@ -445,8 +461,8 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                 Section(
                     "Use it for information, then verify",
                     (
-                        "An observed low is the lowest eligible price the service has recorded for a monitor, not proof of the cheapest ticket anywhere in the market. Always verify the itinerary, passengers, currency, fare conditions, and final price with the airline or booking provider.",
-                        "Fareflare is independent of Google and the airlines. Their names identify the sources or flights being discussed; they do not imply endorsement or a commercial relationship.",
+                        f"{low} It is not proof of the cheapest ticket anywhere in the market. Always verify the itinerary, passengers, currency, fare conditions, and final price with the airline or booking provider.",
+                        "Fareflare is independent of Google, Skiplagged and the airlines. Their names identify the sources or flights being discussed; they do not imply endorsement or a commercial relationship.",
                     ),
                 ),
                 Section(
@@ -469,6 +485,7 @@ def content_document(config: ProductConfig) -> dict:
     return {
         "github_url": GITHUB_URL,
         "product_name": config.product_name,
+        "sources": config.public()["sources"],
         "pages": [asdict(page) for page in public_pages(config)],
     }
 
@@ -573,7 +590,8 @@ def render_body(page: Page, config: ProductConfig) -> str:
                 "<ul>" + "".join("<li>" + escape(p) + "</li>" for p in section.bullets) + "</ul>"
             )
         if section.code:
-            body += "<pre><code>" + escape(section.code) + "</code></pre>"
+            # It can be wider than the screen, and then has to be reachable by keyboard.
+            body += '<pre tabindex="0"><code>' + escape(section.code) + "</code></pre>"
         if section.links:
             body += (
                 '<div class="article-links">'

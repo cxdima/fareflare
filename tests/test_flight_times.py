@@ -323,7 +323,7 @@ def flight(number, departs, amount=26900, low=21900, segments=None):
         "status": "active",
         "stale": False,
         "collection_status": "ready",
-        "rule_state": {"low_minor": low},
+        "low_minor": low,
         "latest": {
             "amount_minor": amount,
             "currency": "USD",

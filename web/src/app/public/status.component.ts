@@ -6,21 +6,23 @@ import {
   computed,
   inject,
 } from '@angular/core';
-import { StatusService } from '../core/status.service';
-import type { StatusComponentReport, StatusHour, StatusLevel } from '../core/types';
+import { StatusService, checkDays, noChecks, type CheckDay } from '../core/status.service';
+import type { StatusComponentReport, StatusLevel, StatusSource } from '../core/types';
 
 const labels: Record<StatusLevel | 'none', string> = {
   operational: 'Working',
   degraded: 'Having trouble',
   major: 'Not working',
   unknown: 'No record yet',
-  none: 'No record',
+  none: 'No checks',
 };
 const names: Record<string, string> = {
   website: 'Website and API',
   price_checks: 'Price checks',
   alerts: 'Alerts',
 };
+type Service = { id: string; name: string; status: StatusLevel | 'none'; detail: string };
+type Counts = { checks?: number; succeeded?: number; status: StatusLevel | 'none' };
 
 /** Whether the systems behind Fareflare are working, for anyone, signed in or not. */
 @Component({
@@ -34,9 +36,26 @@ export class StatusComponent implements OnInit, OnDestroy {
   readonly report = this.status.report;
   readonly failed = this.status.failed;
   readonly loading = this.status.loading;
-  readonly checks = computed(() =>
-    this.report()?.components.find((item) => item.id === 'price_checks'),
+  readonly checks = this.status.checks;
+  /** Each part of the service, with a line of its own for each place prices come from. */
+  readonly services = computed(() =>
+    (this.report()?.components ?? []).flatMap((item): Service[] =>
+      item.sources?.length && item.reason !== 'stalled' && item.status !== 'unknown'
+        ? item.sources.map((source) => this.source(source))
+        : [
+            {
+              id: item.id,
+              name: names[item.id] ?? item.id,
+              status: item.status,
+              detail: this.detail(item),
+            },
+          ],
+    ),
   );
+  readonly days = computed(() => {
+    const report = this.report();
+    return report ? checkDays(report) : [];
+  });
   /** One sentence that answers the question the visitor came with. */
   readonly headline = computed(() => {
     const report = this.report();
@@ -45,9 +64,10 @@ export class StatusComponent implements OnInit, OnDestroy {
     if (report.status === 'operational') return 'Everything is working';
     if (report.status === 'unknown') return 'No price checks have been recorded yet';
     if (checks?.reason === 'stalled') return 'Price checks are not running';
-    return report.status === 'major'
-      ? 'Most price checks are failing'
-      : 'Some price checks are failing';
+    const source = this.status.failingSource();
+    if (source)
+      return `Price checks on ${source} are ${report.status === 'major' ? 'failing' : 'having trouble'}`;
+    return `Price checks are ${report.status === 'major' ? 'failing' : 'having trouble'}`;
   });
   private readonly clock = new Intl.DateTimeFormat(undefined, {
     hour: 'numeric',
@@ -77,16 +97,31 @@ export class StatusComponent implements OnInit, OnDestroy {
   label(status: StatusLevel | 'none'): string {
     return labels[status];
   }
-  name(item: StatusComponentReport): string {
-    return names[item.id] ?? item.id;
-  }
   time(seconds: number): string {
     return this.clock.format(seconds * 1000);
   }
-  hour(item: StatusHour): string {
-    return this.hourOnly.format(item.start * 1000);
+  hour(start: number): string {
+    return this.hourOnly.format(start * 1000);
   }
-  detail(item: StatusComponentReport): string {
+  private source(source: StatusSource): Service {
+    const flights = source.flights.charAt(0).toUpperCase() + source.flights.slice(1);
+    return {
+      id: source.id,
+      name: `Prices from ${source.name}`,
+      status: source.status,
+      detail: `${flights}. ${this.outcome(source)}`,
+    };
+  }
+  private outcome(item: Counts): string {
+    if (!item.checks) return 'No checks were due in the last 24 hours.';
+    const share = `${item.succeeded ?? 0} of ${item.checks} checks recorded a price in the last 24 hours.`;
+    // The state is that of the latest checks; the numbers are the whole day's.
+    if (item.status === 'major') return `Almost every recent check failed. ${share}`;
+    if (item.status === 'degraded')
+      return `Many recent checks failed or had to wait, so prices may arrive late. ${share}`;
+    return share;
+  }
+  private detail(item: StatusComponentReport): string {
     if (item.id === 'website') return 'The website and API are answering.';
     if (item.status === 'unknown') return 'Nothing has been recorded yet.';
     if (item.id === 'alerts') {
@@ -100,18 +135,21 @@ export class StatusComponent implements OnInit, OnDestroy {
     const last = item.last_run_at ? this.moment.format(item.last_run_at * 1000) : '';
     if (item.reason === 'stalled')
       return `No price check has run since ${last}. Prices and alerts are paused until checks resume.`;
-    const share = `${item.succeeded ?? 0} of ${item.checks ?? 0} checks recorded a price in the last 24 hours`;
-    if (item.status === 'major') return `Almost every check is failing. ${share}.`;
-    if (item.status === 'degraded')
-      return `Many checks are failing and being retried, so prices may arrive late. ${share}.`;
-    return `Last run at ${this.time(item.last_run_at ?? 0)}. ${share}.`;
+    return this.outcome(item);
   }
   /** The same fact a sighted visitor reads from the bar, in words. */
-  hourSummary(item: StatusHour): string {
-    const from = this.hour(item);
-    if (!item.runs) return `${from}: no record`;
+  hourSummary(item: CheckDay['hours'][number]): string {
+    const from = this.hour(item.start);
+    if (!item.runs) return `${from}: no checks ran`;
     const total = item.collected + item.failed;
-    if (!total) return `${from}: no checks were due`;
-    return `${from}: ${item.collected} of ${total} checks recorded a price`;
+    if (total) return `${from}: ${item.collected} of ${total} checks recorded a price`;
+    return `${from}: ${noChecks(item)}`;
+  }
+  /** An hour of one place's checks, in a cell of the table. */
+  hourShare(day: CheckDay, index: number): string {
+    const item = day.hours[index];
+    if (!item.runs) return '–';
+    const total = item.collected + item.failed;
+    return total ? `${item.collected} of ${total}` : 'None';
   }
 }

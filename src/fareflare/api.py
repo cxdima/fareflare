@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from fareflare import __version__
 from fareflare.api_reference import render_api_reference
+from fareflare.contracts import CHECK_INTERVAL_SECONDS, LONGEST_INTERVAL_SECONDS
 from fareflare.credentials import Credentials, RateLimited, RateLimiter
 from fareflare.domain import AlertPolicy
 from fareflare.health import status_report
@@ -19,6 +20,7 @@ from fareflare.preferences import Preferences as PreferencesInput
 from fareflare.preferences import merge_preferences, sends_silently
 from fareflare.refusals import LinkRefused
 from fareflare.service import MonitoringService, NotFound
+from fareflare.sources import GOOGLE
 from fareflare.store import Conflict
 from fareflare.telegram_messages import (
     PreviewKind,
@@ -42,11 +44,14 @@ class MonitorInput(BaseModel):
     url: str = Field(min_length=1, max_length=8192)
     interval_seconds: int | None = Field(
         default=None,
-        ge=300,
-        le=86400,
+        ge=CHECK_INTERVAL_SECONDS,
+        le=LONGEST_INTERVAL_SECONDS,
         description=(
-            "Seconds between price checks. Leave it out for the default: ten minutes, "
-            "or the shortest interval this installation offers when that is longer."
+            f"Seconds between price checks. Leave it out for the default: "
+            f"{CHECK_INTERVAL_SECONDS}, or the shortest interval this installation offers when "
+            f"that is longer. A flight priced on {GOOGLE.label} is checked no more often than "
+            f"every {GOOGLE.interval_seconds} seconds, and says so in its monitor's "
+            "`interval_seconds`."
         ),
     )
     policy: PolicyInput = Field(default_factory=PolicyInput)
@@ -150,6 +155,16 @@ class ObservationView(BaseModel):
     price_basis: Literal["total", "unspecified"] = "unspecified"
     observed_offer: ObservedOfferView | None = None
     schedule: list[SliceTimesView] | None = None
+    fare_note: str | None = Field(
+        default=None,
+        description="What the fare may be, when the link asks for another kind: `may be Basic` "
+        "for a link that leaves Basic fares out. Compare only prices with the same note.",
+    )
+    priced_at: int | None = Field(
+        default=None,
+        description="When the source read the price, if it says so. It can be well before "
+        "`observed_at`: a source can answer a check with a price it read earlier.",
+    )
 
 
 class MonitorView(BaseModel):
@@ -163,7 +178,12 @@ class MonitorView(BaseModel):
     latest: ObservationView | None
     low_minor: int | None = Field(
         default=None,
-        description="The lowest total this monitor has recorded since it started, in minor units.",
+        description="The lowest total this monitor has recorded since `low_since`, in minor "
+        "units. Only prices with the latest one's `fare_note` count.",
+    )
+    low_since: int | None = Field(
+        default=None,
+        description="When this monitor recorded its first price of that kind.",
     )
     last_error: str | None
     collection_failures: int = 0
@@ -179,8 +199,16 @@ class MonitorList(BaseModel):
     active_count: int
 
 
+class RecordedView(ObservationView):
+    # Only dashboards opened before the release of 2026-12-24 read this: without it they
+    # cannot draw their price lines. Drop it in any release after that one.
+    lasts_seconds: int = Field(
+        deprecated=True, description="Use the monitor's `interval_seconds`, which this repeats."
+    )
+
+
 class ObservationList(BaseModel):
-    items: list[ObservationView]
+    items: list[RecordedView]
     next_cursor: str | None = None
 
 
@@ -226,6 +254,7 @@ def create_app(
     live_collection: bool = False,
     public_url: str | None = None,
     principal_resolver: Callable[[Request], str | None] | None = None,
+    route_searches: bool = False,
 ) -> FastAPI:
     """api_keys maps tenant names to separate high-entropy service credentials."""
     api_keys = api_keys or {}
@@ -313,7 +342,7 @@ def create_app(
     @app.get("/v1/status")
     def system_status():
         """Public: whether price checks run, and how the last 24 hours went."""
-        return status_report(service.store, int(service.clock()))
+        return status_report(service.store, int(service.clock()), searches=route_searches)
 
     @app.post("/v1/monitors", status_code=202, response_model=MonitorView)
     def create(

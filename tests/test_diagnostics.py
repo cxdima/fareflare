@@ -406,6 +406,7 @@ def test_the_bot_explains_failures_plainly_and_shows_codes_only_on_request(
     fail(service, clock, times=2)
     detail = _press(native_bot, _call(native_bot, "/flights"), "Manage this flight")
     assert "The last check could not finish. Fareflare will try again." in detail.text
+    assert "No price yet." in detail.text and "Waiting for the first" not in detail.text
     assert "timeout" not in detail.text and "Diagnostic" not in detail.text
     assert "Diagnostic notices" not in _call(native_bot, "/settings").text
 

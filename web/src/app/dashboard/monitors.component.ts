@@ -13,10 +13,17 @@ import { PreferencesFacade } from '../core/preferences.facade';
 import { RegionalFormat } from '../core/regional-format';
 import { TelegramFacade } from '../core/telegram.facade';
 import { takePendingLink } from '../core/flight-link';
-import type { Monitor } from '../core/types';
+import type { Monitor, Observation } from '../core/types';
 import { WorkspaceFacade } from './workspace.facade';
 import { ActionState } from './shared/action-state';
-import { flightTimes, routeName, statusLabel, travelTime } from './shared/presentation';
+import {
+  fareLabel,
+  flightTimes,
+  readEarlier,
+  routeName,
+  statusLabel,
+  travelTime,
+} from './shared/presentation';
 import { DialogComponent } from './shared/dialog.component';
 import { MonitorEditorComponent } from './monitor-editor.component';
 import { PriceHistoryComponent } from './price-history.component';
@@ -54,6 +61,7 @@ export class MonitorsComponent {
   readonly timestamp = this.regional.timestamp;
   readonly tripDate = this.regional.tripDate;
   readonly routeName = routeName;
+  readonly fareLabel = fareLabel;
   readonly statusLabel = statusLabel;
   readonly telegram = inject(TelegramFacade);
   /** Advances so "5 minutes ago" stays true while the page is left open. */
@@ -158,22 +166,32 @@ export class MonitorsComponent {
       return false;
     }
   }
-  /** Where the latest price stands against the lowest this monitor has recorded. */
+  /** When the price was read, if that was well before its check. */
+  readEarlier(latest: Observation): number | null {
+    return readEarlier(latest, this.workspace.session.config()?.old_price_seconds);
+  }
+  /** Where the latest price stands against the lowest this monitor has recorded of its kind. */
   lowNote(item: Monitor): { atLow: boolean; text: string } | null {
     const latest = item.latest;
     const low = item.low_minor;
-    if (!latest || low == null || !item.created_at) return null;
-    const since = this.regional.day(item.created_at);
+    // A server from before there were two kinds of price counts from the monitor's start.
+    const started = item.low_since ?? item.created_at;
+    if (!latest || low == null || !started) return null;
+    const since = this.regional.day(started);
     if (latest.amount_minor > low)
       return { atLow: false, text: `Low since ${since}: ${this.money(low, latest.currency)}` };
     // On the first day the only price is trivially the lowest; say nothing yet.
-    return latest.observed_at - item.created_at >= DAY
+    return latest.observed_at - started >= DAY
       ? { atLow: true, text: `Lowest since ${since}` }
       : null;
   }
   /** Every monitor the account may have is in use, so the add action is unavailable. */
   atLimit(): boolean {
     return this.workspace.activeCount() >= this.workspace.session.config()!.limits.monitors;
+  }
+  /** Whether a flight without a price is still to be checked for the first time. */
+  awaitsFirstCheck(item: Monitor): boolean {
+    return !item.last_error && this.current(item) && item.status !== 'paused';
   }
   current(item: Monitor): boolean {
     return !['cancelled', 'expired'].includes(item.status);
@@ -218,9 +236,9 @@ export class MonitorsComponent {
     });
   }
   /**
-   * Whether failed checks are worth a note. One failed check is tried again a
-   * quarter of an hour later and usually succeeds, so it is not; a run of them is,
-   * and so is a stop. A service that does not count failures keeps the note.
+   * Whether failed checks are worth a note. One failed check is soon made again and
+   * usually succeeds, so it is not; a run of them is, and so is a stop. A service that
+   * does not count failures keeps the note.
    */
   failing(item: Monitor): boolean {
     return (

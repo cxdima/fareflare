@@ -11,10 +11,11 @@ import {
 } from '@angular/core';
 import { ApiService } from '../core/api.service';
 import { RegionalFormat } from '../core/regional-format';
+import { SessionFacade } from '../core/session.facade';
 import type { Monitor, Observation, Page } from '../core/types';
 import { ActionState } from './shared/action-state';
 import { DialogComponent } from './shared/dialog.component';
-import { flightNumbers, routeName } from './shared/presentation';
+import { fareLabel, flightNumbers, readEarlier, routeName } from './shared/presentation';
 import { historyCsv, priceHistory, type HistoryRange } from './price-history';
 
 @Component({
@@ -43,7 +44,9 @@ export class PriceHistoryComponent implements OnInit, OnDestroy {
   readonly timestamp = this.regional.timestamp;
   readonly routeName = routeName;
   readonly flightNumbers = flightNumbers;
+  readonly fareLabel = fareLabel;
   private readonly api = inject(ApiService);
+  private readonly session = inject(SessionFacade);
   private readonly controller = new AbortController();
   private readonly openedAt = Math.floor(Date.now() / 1000);
   readonly view = computed(() =>
@@ -53,17 +56,32 @@ export class PriceHistoryComponent implements OnInit, OnDestroy {
   readonly chartLabel = computed(() => {
     const view = this.view();
     return view
-      ? `Observed price history, from ${this.money(view.first.amount_minor, view.first.currency)} to ${this.money(view.latest.amount_minor, view.latest.currency)}. ${view.items.length} observations. Long gaps are not connected. All values are in the table below.`
+      ? `Observed price history, from ${this.money(view.first.amount_minor, view.first.currency)} to ${this.money(view.latest.amount_minor, view.latest.currency)}. ${view.compared.length} observations. Long gaps are not connected. All values are in the table below.`
       : '';
+  });
+  /** Which prices the comparison leaves out, when it does. */
+  readonly leftOut = computed(() => {
+    const view = this.view();
+    if (!view || view.items.length === view.compared.length) return '';
+    const notes = new Set(view.items.map((item) => item.fare_note).filter(Boolean));
+    const kind = view.latest.fare_note
+      ? `marked “${view.latest.fare_note}”`
+      : `not marked “${[...notes].join('” or “')}”`;
+    return `These compare only prices ${kind}, like the latest. The others are in the table.`;
   });
   readonly changeLabel = computed(() => {
     const view = this.view();
-    if (!view || view.items.length < 2) return 'One observation so far';
+    if (!view || view.compared.length < 2)
+      return this.leftOut() ? 'One price of this kind so far' : 'One observation so far';
     if (view.change === 0) return 'Unchanged from the first price shown';
     const percent = this.regional.number(view.percent);
     return `${view.change < 0 ? 'Down' : 'Up'} ${this.money(Math.abs(view.change), view.latest.currency)} (${percent}%) from the first price shown`;
   });
 
+  /** When a price was read, if that was well before the check that recorded it. */
+  readEarlier(item: Observation): number | null {
+    return readEarlier(item, this.session.config()?.old_price_seconds);
+  }
   ngOnInit(): void {
     void this.load();
   }

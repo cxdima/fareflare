@@ -57,6 +57,29 @@ ROUTE_SEARCHES = Limits(
     exact_airports=True,
     exclude_basic=True,
 )
+# The chosen flights Skiplagged's search prices. Google Flights prices the others.
+FARE_SEARCH = Limits("Skiplagged", (ONE_WAY,), adults=2, currencies=("USD",))
+
+
+def outside(limits: Limits, target: dict) -> str | None:
+    """Why a target's flights are outside ``limits`` (a refusal check), or None.
+
+    Prices are always read in US English, so the link's language never matters.
+    """
+    for unsupported, check in (
+        (len(target["segments"]) not in limits.directions, "multi_city"),
+        (
+            limits.nonstop and any(len(segment["legs"]) != 1 for segment in target["segments"]),
+            "connections",
+        ),
+        (target["cabin"] != limits.cabin, "cabin"),
+        (not 1 <= target["adults"] <= limits.adults, "adults"),
+        (target["currency"] not in limits.currencies, "currency"),
+        (target["market"] != limits.country, "country"),
+    ):
+        if unsupported:
+            return check
+    return None
 
 
 def either(words: Iterable[str]) -> str:

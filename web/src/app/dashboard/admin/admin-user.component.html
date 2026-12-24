@@ -136,7 +136,12 @@
                     statusLabel(flight.status)
                   }}</span>
                 </td>
-                <td data-label="Latest total">{{ price(flight) }}</td>
+                <td data-label="Latest total">
+                  {{ price(flight) }}
+                  @if (flight.latest?.fare_note; as note) {
+                    <span class="table-subtext">{{ note }}</span>
+                  }
+                </td>
                 <td data-label="Checked">
                   {{ flight.latest ? format.ago(flight.latest.observed_at) : 'Not yet' }}
                 </td>
@@ -252,7 +257,8 @@
                 {{ reasonLabel(alert.reason) }}</span
               >
               <span class="access-meta"
-                >{{ money(alert.amount_minor, alert.currency) }} ·
+                >{{ money(alert.amount_minor, alert.currency)
+                }}{{ alert.fare_note ? ', ' + alert.fare_note : '' }} ·
                 {{ statusLabel(alert.status) }}
                 @if (alert.observed_at) {
                   · {{ format.ago(alert.observed_at) }}

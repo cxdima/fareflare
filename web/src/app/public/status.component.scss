@@ -164,6 +164,27 @@
   color: var(--ff-night-text);
   font-size: 0.9rem;
 }
+.status-day-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.15rem 1rem;
+  margin-bottom: 0.6rem;
+}
+.status-day-heading h3 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 680;
+}
+.status-day-heading p {
+  margin: 0;
+  color: var(--ff-night-text);
+  font-size: 0.85rem;
+}
+.status-hours + .status-day-heading {
+  margin-top: 1.5rem;
+}
 .status-hours {
   display: grid;
   grid-template-columns: repeat(24, minmax(0, 1fr));
@@ -173,6 +194,9 @@
   list-style: none;
   margin: 0;
   padding: 0;
+}
+.status-hours-short {
+  height: clamp(3rem, 8vw, 4.75rem);
 }
 .status-hours li {
   height: 100%;
@@ -192,7 +216,7 @@
 .status-history [data-status='unknown'] {
   --tone: var(--ff-night-text);
 }
-/* Shape as well as colour: trouble is hatched and shorter, no record is hollow. */
+/* Shape as well as colour: trouble is hatched and shorter, no checks is hollow. */
 .status-hours li[data-status='degraded'] {
   height: 72%;
   background: repeating-linear-gradient(
@@ -284,6 +308,12 @@
   --bs-table-color: #fff;
   --bs-table-border-color: rgb(255 255 255 / 0.16);
 }
+.status-table caption {
+  padding-top: 0;
+  color: var(--ff-night-text);
+  font-size: 0.82rem;
+  caption-side: top;
+}
 .status-table th {
   color: var(--ff-night-text);
   font-size: 0.78rem;
@@ -331,6 +361,12 @@
   }
   .status-hours li {
     border-radius: 3px;
+  }
+  .status-table .table > :not(caption) > * > * {
+    padding-inline: 0.25rem;
+  }
+  .status-table .table > :not(caption) > * > :first-child {
+    padding-left: 0;
   }
 }
 @media (forced-colors: active) {

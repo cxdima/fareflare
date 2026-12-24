@@ -291,25 +291,34 @@ The hosted release uses `registration_mode="open"` and `billing_enabled=false`.
 `closed` stops new sign-ups while existing accounts keep working.
 Enabling billing fails startup until a payment integration exists. Free access
 does not eliminate AWS charges. Default limits are 100 monitors per account,
-a 600-second minimum requested interval, and 100 distinct shared targets
+a 300-second minimum requested interval, and 100 distinct shared targets
 (`monitor_limit` and `global_target_limit` in the Terraform variables).
 Equivalent targets share collection; account preferences remain private.
 
 The shared limit is what keeps checks on time, not what bounds cost: the worker
-runs once a minute with one copy at most and gets through about four checks a run
-(about 9 seconds each), so the browser work and the request rate to Google are
-capped by the schedule whatever the limits say. At four checks a minute, about 40
-itineraries on 10-minute intervals stay on time; past that every itinerary is
-checked less often than asked. Admin → Overview shows how much of the shared limit
-is used.
+runs once a minute with one copy at most, so the schedule caps the browser work and the
+requests to either source whatever the limits say. Past what one run can do, each flight
+is checked less often than asked:
+
+- **At Skiplagged, 10 to 30 itineraries stay on a 5-minute interval.** A run checks 6 at
+  most (`FARE_CHECKS`) and starts searches only in its first 15 seconds (`FARE_SECONDS`).
+  A new search takes about seven seconds, so two or three fit; each covers every watched
+  flight of that airline, route and day. One that Skiplagged answers with prices it already
+  has takes less than half a second. Skiplagged's own [limit](#price-sources) can allow
+  fewer.
+- **At Google, 10 to 40 stay on a 10-minute interval.** A run opens pages until 30 seconds
+  after its start, about nine seconds each: four when there was little to search first, and
+  one or two after new searches.
+
+Admin → Overview shows how much of the shared limit is used.
 
 A flight keeps its interval to the run. Every time a run sets (a flight's next
 check, the retry of a failed check, the retry of a check whose worker stopped) is
 counted from the start of that run, and a scheduled run takes every flight due
 within half the time until the next run, so each check goes to the run nearest its
-time. On the one-minute schedule a 10-minute flight is checked by every tenth run
-and a failed check is due again on the fifteenth run after it. A temporary
-pause after a Google human check can delay a due flight. The schedule
+time. On the one-minute schedule a 5-minute flight is checked by every fifth run,
+and a failed check on Google is due again on the fifteenth run after it. A pause that
+a source asks for can delay a due flight. The schedule
 tells the worker its period in the event it sends (`period_seconds`, from
 `worker_schedule_minutes`); a run started by hand has none and takes only what is
 already due. A flight cannot be checked more often than the worker runs.
@@ -328,6 +337,87 @@ available to other subscribers.
 
 OAuth dynamic registration admits public PKCE clients, applies per-IP limits, and
 has a permanent cap of 1,000 clients. Review retention before raising that cap.
+
+## Price sources
+
+`src/fareflare/sources.py` decides where a flight is checked:
+
+| Source | Flights | At most every | A failed check is due again |
+| --- | --- | --- | --- |
+| Skiplagged's search (`skiplagged.py`) | Nonstop one-way flights in US dollars, for one or two adults in economy | 5 minutes | 5 minutes later |
+| Google Flights in a browser (`public_browser.py`) | Round trips, route searches, links with bags, prices in yen, and flights Skiplagged does not list, such as Southwest's | 10 minutes | 15 minutes later |
+
+Skiplagged offers its search to programs as an [MCP server](https://skiplagged.github.io/mcp/),
+free, without an account or a key. The worker sends it the airports, the day, the airline,
+the number of travelers and the currency, and the client name `flight-price-monitor`.
+Flights that one search answers for share it within a run. Skiplagged's general
+[website terms](https://skiplagged.com/terms) are stricter about automated and commercial
+use and do not mention the search it offers to programs. Whoever runs an installation is
+the one using that search and should read both pages.
+
+What its prices are:
+
+- **The flight's cheapest economy ticket.** That is a Basic fare when one is on sale, and
+  the answer does not say which it is. When the link leaves Basic fares out, the price
+  carries the note `may be Basic`. A flight can move between the two sources, so each
+  monitor keeps one low for prices with the note and one for prices without it. A new-low
+  alert announces the first price of either kind as `Now tracking`, never as a drop. Each
+  kind reaches a target price on its own.
+- **Sometimes read a while before the check.** Skiplagged answers a search it has made
+  recently with the prices it read then. `priced_at` holds that time when the answer
+  tells it; people see it once it is ten minutes or more before the check. In a trial of
+  two hours on December 23, 2026, with three flights checked every 5 minutes, prices were
+  read 0 to 10 minutes before the check. Earlier that day a simpler search got the same
+  hour-old prices again and again.
+
+A flight that Skiplagged has no usable price for goes to Google's part of the same run and
+is Google's from then on. Every hour Skiplagged is asked about it again
+(`ask_skiplagged_at` on its `target:` record) and has it back once it answers with a price.
+A flight that has a price already moves only when three checks in a row have failed,
+because one answer can miss a flight; a new one moves at once. Only `not_listed` moves a
+flight. Each failure is logged with fixed labels:
+
+```text
+Skiplagged search failed code=source_unavailable reason=status_503
+```
+
+| Code | Meaning |
+| --- | --- |
+| `not_listed` | The flight is not in the answer (`flight_missing`), is there twice or without a price that can be used (`unusable_entry`), or Skiplagged refused the search (`search_refused`) |
+| `source_limit` | The limit on searches a minute or an hour was reached |
+| `source_unavailable` | No connection, an HTTP error, or an error in place of an answer |
+| `source_unreadable` | An answer in a shape the worker does not know, or with several flights and not one price that can be used (`no_usable_entry`) |
+| `timeout` | No complete answer in time |
+
+Skiplagged limits searches by the minute and by the hour and does not publish the
+numbers. On December 23, 2026 it turned away the eleventh request of about ten seconds, for
+a minute, and the third run within a minute and a half, for five seconds. That day's trial,
+with two searches every five minutes, never met it. `source_limit` holds every flight
+checked there for as long as it asks, five minutes if it does not say and an hour at most.
+The `due` time on `collection:skiplagged` in the `provider_limits` partition is when they go
+on, and a waiting run reports `limit_wait_seconds`. The flight whose search met the limit
+keeps its place and is checked first after that. When it meets the limit twice in a row,
+chance decides whether the others go first, so that no flight can hold up the rest or be
+left out for good. Each of these failures but `not_listed` ends Skiplagged's part of the
+run. Many `source_unreadable` failures mean that the service has changed. To ask one source
+about a link, use `python -m fareflare.cli quote <link> --source skiplagged` or
+`--source google`.
+
+Flights keep the interval they were added with. To change it for every flight checked every
+600 seconds, whoever watches it:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m fareflare.admin_cli --table <name> \
+  change-interval 600 300 --as admin@<domain> --reason "Skiplagged prices these"
+```
+
+It prints how many monitors changed and is recorded in the admin activity log. If it stops
+before the end, run it again for the rest. An installation with a `FAREFLARE_MIN_INTERVAL`
+of its own needs that set here too. Before rolling back to a release that knows only Google,
+run it with `300 600`: that release would open Google Flights every five minutes for each of
+them.
+
+The rest of this guide's notes on refusals, pauses and the browser are about Google.
 
 ## Telegram configuration
 
@@ -446,13 +536,18 @@ delivery. Do not interpret a duplicate message as permission to repeat a change.
 ## Monitoring and incidents
 
 `/status` (and `GET /v1/status`, no sign-in) is the public summary: it reports
-price checks as stalled when no worker run has been recorded for 20 minutes, as
-having trouble when 40% of the last three hours' checks failed, and as not working
-at 90%; fewer than four checks in that window is never called trouble. It is built
-from hourly totals (`runs`, `collected`, `failed`, `alerts_sent`) that the worker
-folds into `health:worker` under `hours`, kept for 48 hours. If two worker runs
-write at once, one hour's totals can miss a run; the page is a summary, not an
-audit. The thresholds are constants at the top of `src/fareflare/health.py`.
+price checks as stalled when no worker run has been recorded for 20 minutes. Otherwise
+each price source is judged by its own checks of the last three hours: it has trouble when
+40% of them failed and is not working at 90%. Fewer than four are never called trouble.
+A source that made its flights wait most of that time has trouble in any case, and is judged
+by the few checks it allowed, until enough new checks show that the wait is over. A source
+with no checks in that time says so. Price checks as a whole are as well as the worse of the
+two sources, and the page names the one that fails. It is built from hourly totals (`runs`,
+`collected`, `failed`, `alerts_sent`, and for each of the `sources` its `collected`, `failed`
+and `held`, the runs in which its flights had to wait) that the worker folds into
+`health:worker` under `hours`, kept for 48 hours. If two worker runs write at once, one
+hour's totals can miss a run; the page is a summary, not an audit. The thresholds are
+constants at the top of `src/fareflare/health.py`.
 
 HTTP 200 from `/health` does not prove that collection is fresh. Inspect
 `last_worker_at`, the DynamoDB `health:worker` record, monitor freshness and
@@ -562,8 +657,8 @@ sticky: after one error page the next load showed it 47% of the time, after two
 of loads in the early afternoon (Central time) to 46-55% from 9 PM to midnight,
 and by worker environment, from 14% to 65%. So `page_reloads` rising with an
 occasional `provider_error` is the normal picture. A local
-`python -m fareflare.cli quote <link>` uses the same kind of browser and can fail
-the same way; to tell a refusal from an outage, open the link in a normal browser.
+`python -m fareflare.cli quote <link> --source google` uses the same kind of browser and
+can fail the same way; to tell a refusal from an outage, open the link in a normal browser.
 
 Since 2026-12-16 Google has turned nearly every check away. From December 13 to 15
 (UTC) 750 of 1,113 checks returned a price; from December 17 to 21 it was 23 of
@@ -580,8 +675,9 @@ not bring prices back. Some refusals, also since that day, arrive as a blank pag
 logged as a `timeout` with `page=none chars=0`. Google's
 [robots.txt](https://www.google.com/robots.txt) also asks automated clients not to load
 `/travel/flights/booking` or `/travel/flights/search`. Fareflare does not answer human checks or disguise its
-browser, so no setting here ends such a refusal: dependable prices need Google to
-accept these checks again, or another source of fares.
+browser, so no setting here ends such a refusal. That is why most one-way flights are
+priced by [Skiplagged's search](#price-sources) instead. The others depend on Google
+accepting these checks again.
 
 When Google turns the browser away, the check fails as `challenge` (its robot
 check: the `/sorry` page, which arrives as HTTP 429 with a reCAPTCHA, or "unusual

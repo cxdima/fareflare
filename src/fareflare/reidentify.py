@@ -40,6 +40,7 @@ from fareflare.service import (
     EXPIRED,
     IDLE,
     TARGET_PARTITIONS,
+    UNNAMED_INTERVAL_SECONDS,
     MonitoringService,
     receives_alerts,
     request_hash,
@@ -292,23 +293,31 @@ class _Planner:
     ) -> tuple[list[Document], list[str]]:
         """Re-hash each record that recognizes a retried create request.
 
-        A record can be rebuilt only while its monitor still has the policy, interval
-        and webhook it was created with; the others are listed, not guessed.
+        A record can be rebuilt only while its monitor still has the policy and webhook it
+        was created with, and its interval unless the request named none; the others are
+        listed, not guessed.
         """
         rehashed, unmatched = [], []
         for monitor in monitors:
             data = monitor.data
-            asked = (data["policy"], data["interval_seconds"], data.get("webhook_id"))
+            requests = [
+                (data["policy"], interval, data.get("webhook_id"))
+                for interval in (data["interval_seconds"], UNNAMED_INTERVAL_SECONDS)
+            ]
             for key in self.requests[data["id"]]:
                 record = self.read(key)
                 if record is None:
                     continue
-                if record.data["payload_hash"] != request_hash(old, *asked):
+                for asked in requests:
+                    if record.data["payload_hash"] == request_hash(old, *asked):
+                        rehashed.append(
+                            record.update(
+                                {**record.data, "payload_hash": request_hash(new, *asked)}
+                            )
+                        )
+                        break
+                else:
                     unmatched.append(key)
-                    continue
-                rehashed.append(
-                    record.update({**record.data, "payload_hash": request_hash(new, *asked)})
-                )
         return rehashed, unmatched
 
     def unfinished(self) -> list[_Plan]:

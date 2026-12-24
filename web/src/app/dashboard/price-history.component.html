@@ -65,6 +65,9 @@
         ></i>
         {{ changeLabel() }}
       </p>
+      @if (leftOut(); as note) {
+        <p class="history-scope">{{ note }}</p>
+      }
       <figure class="history-figure">
         <div class="chart-frame">
           <div
@@ -99,8 +102,8 @@
           ><span>{{ timestamp(data.latest.observed_at) }}</span>
         </div>
         <figcaption>
-          {{ data.items.length }}
-          {{ data.items.length === 1 ? 'observation' : 'observations' }} shown.
+          {{ data.compared.length }}
+          {{ data.compared.length === 1 ? 'observation' : 'observations' }} shown.
         </figcaption>
       </figure>
       <div
@@ -126,11 +129,16 @@
           <tbody>
             @for (item of rows(); track item.observed_at) {
               <tr>
-                <td>{{ timestamp(item.observed_at) }}</td>
+                <td>
+                  {{ timestamp(item.observed_at) }}
+                  @if (readEarlier(item); as readAt) {
+                    <span class="table-subtext">Price from {{ timestamp(readAt) }}</span>
+                  }
+                </td>
                 <td class="text-nowrap history-amount">
                   {{ money(item.amount_minor, item.currency) }}
                 </td>
-                <td>{{ item.fare_name || 'Not specified' }}</td>
+                <td>{{ fareLabel(item) || 'Not specified' }}</td>
                 @if (monitor().target.kind === 'search') {
                   <td>
                     {{
@@ -155,8 +163,9 @@
     <details class="history-context">
       <summary>About this history</summary>
       <p class="history-scope">
-        Comparisons and CSV exports use the loaded observations in your selected date range. Lines
-        stop where checks are more than {{ monitor().interval_seconds / 30 }} minutes apart.
+        The table and CSV exports have every loaded observation in your selected date range.
+        Comparisons and the chart use those for the latest one’s kind of fare, and lines stop where
+        these are more than {{ monitor().interval_seconds / 30 }} minutes apart.
       </p>
     </details>
   } @else if (action.busy()) {

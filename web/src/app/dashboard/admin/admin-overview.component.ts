@@ -9,7 +9,8 @@ import {
 } from '@angular/core';
 import { ApiService } from '../../core/api.service';
 import { RegionalFormat } from '../../core/regional-format';
-import type { AdminOverview, StatusHour } from '../../core/types';
+import { checkDays, noChecks, type CheckDay } from '../../core/status.service';
+import type { AdminOverview } from '../../core/types';
 import { ActionState } from '../shared/action-state';
 import { statusLabel } from '../shared/presentation';
 import { share } from './admin-labels';
@@ -56,6 +57,10 @@ export class AdminOverviewComponent implements OnInit {
     const component = this.data()?.collection.components.find((item) => item.id === 'price_checks');
     return { collected, failed, alerts, last: component?.last_run_at ?? null };
   });
+  readonly days = computed(() => {
+    const report = this.data()?.collection;
+    return report ? checkDays(report) : [];
+  });
   readonly adoption = computed(() => {
     const users = this.data()?.users;
     if (!users) return [];
@@ -87,9 +92,10 @@ export class AdminOverviewComponent implements OnInit {
     });
   }
 
-  hourSummary(hour: StatusHour): string {
+  hourSummary(hour: CheckDay['hours'][number]): string {
     const when = this.format.timestamp(hour.start);
-    if (!hour.runs) return `${when}: no record`;
+    if (!hour.runs) return `${when}: no checks ran`;
+    if (!hour.collected && !hour.failed) return `${when}: ${noChecks(hour)}`;
     return `${when}: ${hour.collected} collected, ${hour.failed} failed`;
   }
 

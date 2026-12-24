@@ -46,7 +46,7 @@ executes pytest with an 80% minimum coverage threshold for `fareflare`. `make fo
 applies Ruff's fixes and formatting; Claude Code sessions started at the repository root
 apply them to each Python file they edit (`.claude/settings.json`). Add behavioral tests for changed
 rules, tenant isolation, retries, money handling, and failure paths. Backend tests
-must not read real credentials or contact AWS or Google.
+must not read real credentials or contact AWS, Google or Skiplagged.
 
 Code that reads text nobody on the project wrote (templates, pasted links, scraped
 pages) also has generated tests in `tests/test_properties.py`. Cases vary locally
@@ -98,11 +98,13 @@ or Lambda runtime. After building the images as in
 ```bash
 docker run --rm --platform linux/arm64 -e AWS_LAMBDA_FUNCTION_NAME=local-verify \
   --entrypoint python fareflare-worker -m fareflare.cli quote "$(jq -r .url examples/demo.json)" \
-  --chrome-binary /usr/bin/chromium --chromedriver /usr/bin/chromedriver
+  --source google --chrome-binary /usr/bin/chromium --chromedriver /usr/bin/chromedriver
 ```
 
 It prints `"ok": true` with a price read from the public page. The variable only
 switches on the browser flags the worker uses in Lambda, which a container needs too.
+Without `--source google` the command asks the source the worker would, which for most
+one-way flights is Skiplagged's search and opens no browser.
 
 Frontend dependencies use exact versions in `web/package.json` with
 `web/package-lock.json`. GitHub Actions and container base images are pinned to

@@ -105,7 +105,8 @@ def test_a_target_moves_with_every_monitor_its_history_and_its_requests(
         before, clock, "alice", flight_url + "&sa=X&ved=abc", "alice-request", (30000, 29000)
     )
     old, new = alice["target_id"], import_link(flight_url)["id"]
-    bob = before.create_monitor("bob", flight_url + "&sa=X&ved=abc", "bob-request-1")
+    # Alice's request named no interval, and Bob's did: both can be rebuilt.
+    bob = before.create_monitor("bob", flight_url + "&sa=X&ved=abc", "bob-request-1", None, 900)
     before.set_status("bob", bob["id"], "cancelled")
     carol = before.create_monitor("carol", flight_url + "&sa=X&ved=abc", "carol-request")
     before.set_policy("carol", carol["id"], AlertPolicy(kind="below_price", threshold_minor=1))

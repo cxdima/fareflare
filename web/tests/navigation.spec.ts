@@ -75,19 +75,35 @@ test('the header reports system status, and its Refresh reloads the page being v
   await expect.poll(alertReads).toBe(2);
 
   // Trouble is said in words, not only in colour.
+  let reason = 'failing';
   await page.route('**/v1/status', (route) =>
     route.fulfill({
       json: {
         status: 'major',
         updated_at: 0,
         window_hours: 24,
-        components: [],
+        components: [
+          {
+            id: 'price_checks',
+            status: 'major',
+            reason,
+            sources: [
+              { id: 'skiplagged', name: 'Skiplagged', status: 'operational' },
+              { id: 'google', name: 'Google Flights', status: 'major' },
+            ],
+          },
+        ],
         hours: [],
       },
     }),
   );
   await page.getByRole('button', { name: 'Refresh dashboard', exact: true }).click();
   await expect(
-    page.getByRole('banner').getByRole('link', { name: /Price checks are not working/ }),
+    page.getByRole('banner').getByRole('link', { name: /Google Flights checks are failing/ }),
   ).toHaveAttribute('data-status', 'major');
+  reason = 'stalled';
+  await page.getByRole('button', { name: 'Refresh dashboard', exact: true }).click();
+  await expect(
+    page.getByRole('banner').getByRole('link', { name: /Price checks are not running/ }),
+  ).toBeVisible();
 });

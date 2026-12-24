@@ -29,9 +29,15 @@
                 <strong>{{ route(item.monitor_id) }}</strong
                 ><span class="table-subtext">{{ reasonLabel(item.reason) }}</span
                 ><span class="table-subtext">{{ timestamp(item.observation.observed_at) }}</span>
+                @if (readEarlier(item); as readAt) {
+                  <span class="table-subtext">Price from {{ timestamp(readAt) }}</span>
+                }
               </td>
               <td class="alert-price text-nowrap" role="cell">
                 {{ money(item.observation.amount_minor, item.observation.currency) }}
+                @if (item.observation.fare_note; as note) {
+                  <span class="table-subtext">{{ note }}</span>
+                }
               </td>
               <td class="alert-delivery" role="cell">
                 <span [class]="'status status-' + item.status">{{ statusLabel(item.status) }}</span
@@ -85,6 +91,7 @@
   </section>
 }
 <p class="page-note">
-  An observed low is the lowest price recorded since your monitor started. Suppressed alerts were
-  skipped because of your settings or monitor state.
+  An observed low is the lowest price recorded since your monitor started, counted separately for
+  prices marked “may be Basic”. Suppressed alerts were skipped because of your settings or monitor
+  state.
 </p>

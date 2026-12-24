@@ -120,7 +120,7 @@ test('actual account preferences persist and preview does not save or send', asy
   await styleButton(page, 'Detailed').click();
   await expect(preview).toContainText('191 $ (was 199 $, −8 $ · −4%)');
   await expect(preview).toContainText('United · Economy · Total for 1 adult');
-  await expect(preview).toContainText('Checked');
+  await expect(preview).toContainText('Price from');
   await page.getByLabel('Fare name', { exact: true }).uncheck();
   await expect(preview).not.toContainText('Economy');
   await page.getByLabel('Send silently', { exact: true }).check();
@@ -146,7 +146,7 @@ test('actual account preferences persist and preview does not save or send', asy
   await sample.selectOption('untimed');
   await expect(preview.locator('.bubble-line')).toHaveCount(2);
   await sample.selectOption('late');
-  await expect(preview.locator('.bubble-line').last()).toContainText('Checked');
+  await expect(preview.locator('.bubble-line').last()).toContainText('Price from');
   await sample.selectOption('one_way');
   // The flight list is rendered by the real service too, and has no buttons.
   await page.getByLabel('Message', { exact: true }).selectOption('flight_list');
@@ -485,7 +485,7 @@ test('settings sections work with the keyboard and retain unsaved drafts until s
   await expect(styleButton(page, 'Detailed')).toHaveAttribute('aria-pressed', 'true');
   await expect(styleButton(page, 'Compact')).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#telegram-style-help')).toHaveText(
-    'Adds the airline, flight length, fare and time of the check.',
+    'Adds the airline, flight length, fare and time of the price.',
   );
   await page.getByLabel('Send silently', { exact: true }).check();
   await page.getByLabel('Mute all notifications').check();

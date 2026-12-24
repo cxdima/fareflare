@@ -22,7 +22,7 @@ import { ScrollSequenceComponent } from './scroll-sequence.component';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LandingComponent {
-  private readonly site = inject(SiteContentService);
+  readonly site = inject(SiteContentService);
   readonly guides = computed(
     () => this.site.content()?.pages.filter((page) => page.kind === 'guide') ?? [],
   );

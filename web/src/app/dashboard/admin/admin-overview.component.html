@@ -128,13 +128,24 @@
           · no run recorded
         }
       </p>
-      <ol class="hour-bars">
-        @for (hour of overview.collection.hours; track hour.start) {
-          <li [attr.data-status]="hour.status" [attr.title]="hourSummary(hour)">
-            <span class="visually-hidden">{{ hourSummary(hour) }}</span>
-          </li>
+      <div class="hour-days">
+        @for (day of days(); track day.id) {
+          <p class="hour-name" [id]="'hour-day-' + day.id">
+            {{ day.name }}: {{ day.succeeded }} of {{ day.checks }}
+          </p>
+          <ol
+            class="hour-bars"
+            [class.hour-bars-short]="days().length > 1"
+            [attr.aria-labelledby]="'hour-day-' + day.id"
+          >
+            @for (hour of day.hours; track hour.start) {
+              <li [attr.data-status]="hour.status" [attr.title]="hourSummary(hour)">
+                <span class="visually-hidden">{{ hourSummary(hour) }}</span>
+              </li>
+            }
+          </ol>
         }
-      </ol>
+      </div>
       <div class="hour-axis" aria-hidden="true"><span>24 hours ago</span><span>Now</span></div>
     </section>
 

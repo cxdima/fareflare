@@ -6,10 +6,13 @@ from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 # The schedule of price checks. A flight is checked every CHECK_INTERVAL_SECONDS when
-# its request names no interval; that is also the shortest interval an installation
-# offers unless it is configured otherwise. A failed or interrupted check is due
-# RETRY_SECONDS later. A shared provider pause can delay when it actually runs.
-CHECK_INTERVAL_SECONDS = 10 * 60
+# its request names no interval. No flight is checked more often; an installation can offer
+# only longer intervals. A source can be slower (``sources``), and its shared pause can
+# delay when a check actually runs.
+CHECK_INTERVAL_SECONDS = 5 * 60
+LONGEST_INTERVAL_SECONDS = 24 * 60 * 60
+# Google Flights is read in a browser. A failed or interrupted check there is due this
+# much later, so that Google is not asked again and again while it turns checks away.
 RETRY_SECONDS = 15 * 60
 
 
@@ -117,6 +120,11 @@ class SliceTimes:
     duration_minutes: int | None = None
 
 
+# What a price is said to be when it can be of a kind its link leaves out.
+MAY_BE_BASIC = "may be Basic"
+FARE_NOTES = frozenset({MAY_BE_BASIC})
+
+
 @dataclass(frozen=True)
 class Reading:
     target_id: str
@@ -130,6 +138,22 @@ class Reading:
     observed_offer: ObservedOffer | None = None
     # One entry per direction of the priced itinerary, or None when not verified.
     schedule: tuple[SliceTimes, ...] | None = None
+    # One of FARE_NOTES when this may not be the kind of fare the link asks for: shown
+    # with the price, which is only ever compared with prices that carry the same note.
+    fare_note: str | None = None
+    # When the source read the price, if it says so. It can be well before the check: a
+    # source answers a search it has made recently with the prices it read then.
+    priced_at: int | None = None
+
+
+# A price read this long before it is shown or sent says when that was, so an old price is
+# never taken for a new one. An alert normally arrives within a minute of its check.
+OLD_PRICE_SECONDS = 10 * 60
+
+
+def read_at(observation: dict) -> int:
+    """When a recorded price was read: before its check, if the source said so."""
+    return observation.get("priced_at") or observation["observed_at"]
 
 
 class PriceProvider(Protocol):
@@ -171,11 +195,17 @@ class CollectionFailure(ValueError):
     REFUSED = frozenset(
         {"challenge", "provider_error", "flights_home", "consent_required", "login_required"}
     )
+    # Skiplagged answered, and has no price for the flight that can be used.
+    NOT_LISTED = "not_listed"
     CODES = (
         BLOCKING
         | REFUSED
         | frozenset(
             {
+                NOT_LISTED,
+                "source_unavailable",
+                "source_limit",
+                "source_unreadable",
                 "unexpected_page",
                 "itinerary_changed",
                 "incomplete_trip_context",
@@ -196,6 +226,8 @@ class CollectionFailure(ValueError):
     # link is why it cannot be checked. Only such a stop is lifted by a release whose
     # rules read the link again; any other is left for Retry collection.
     link_refusal: str | None = None
+    # How long the source asked everyone to wait, when it did.
+    wait_seconds: int = 0
 
     def __init__(self, code: str):
         self.code = code if code in self.CODES else "collection_failed"

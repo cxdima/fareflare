@@ -15,7 +15,7 @@ from fareflare.portal import create_portal
 from fareflare.product_config import ProductConfig
 from fareflare.refusals import REASONS, RefusalLog
 from fareflare.service import MonitoringService
-from fareflare.store import SQLiteStore
+from fareflare.store import Conflict, SQLiteStore
 
 ORIGIN = "https://app.example.com"
 ADMIN = "admin@app.example.com"
@@ -485,3 +485,81 @@ def test_price_checks_are_paused_from_the_command_line_with_who_and_why(tmp_path
     )
     assert admin_cli.main([*run, "pause-checks", "--as", "root@example.com", "--reason", " "]) == 1
     assert accounts.switches()["collection_paused"] is False
+
+
+def test_intervals_are_changed_from_the_command_line_with_who_and_why(
+    tmp_path, capsys, flight_url, monkeypatch
+):
+    database = tmp_path / "admin.sqlite3"
+    run = ["--database", str(database)]
+    admin_cli.main([*run, "bootstrap", "root@example.com", "--temporary-password", "123"])
+    store = SQLiteStore(database)
+    service = MonitoringService(store)
+    monitor = service.create_monitor("alice", flight_url, "ten-minutes", interval_seconds=600)
+
+    def change(old, new, admin="root@example.com", reason="Skiplagged answers in seconds"):
+        command = ["change-interval", old, new, "--as", admin, "--reason", reason]
+        return admin_cli.main([*run, *command])
+
+    capsys.readouterr()
+    assert change("600", "300") == 0
+    assert capsys.readouterr().out == "Monitors changed from 600 to 300 seconds: 1.\n"
+    assert service.get_monitor("alice", monitor["id"])["interval_seconds"] == 300
+    entry = store.page("admin_audit", limit=10).items[-1].data
+    assert (entry["action"], entry["admin"]) == ("intervals", "root@example.com")
+    assert entry["detail"] == {
+        "interval_seconds": [600, 300],
+        "monitors": 1,
+        "reason": "Skiplagged answers in seconds",
+        "via": "command line",
+        "os_user": pwd.getpwuid(os.getuid()).pw_name,
+    }
+    # Only an admin, with a reason, and never to an interval no monitor may have.
+    assert change("300", "600", admin="helper@example.com") == 1
+    assert change("300", "600", reason=" ") == 1
+    for refused, why in (
+        ("300", "is the old one"),
+        ("60", "must be 300–86400 seconds"),
+        ("86401", "must be 300–86400 seconds"),
+    ):
+        capsys.readouterr()
+        assert change("300", refused) == 1
+        assert capsys.readouterr().err == f"error: The new interval {why}\n"
+    # This installation offers no shorter one.
+    monkeypatch.setenv("FAREFLARE_MIN_INTERVAL", "900")
+    assert change("300", "600") == 1
+    assert "900–86400" in capsys.readouterr().err
+    assert service.get_monitor("alice", monitor["id"])["interval_seconds"] == 300
+    assert len(store.page("admin_audit", limit=10).items) == 1
+
+
+def test_a_change_of_intervals_that_stops_halfway_is_recorded_and_can_be_finished(
+    tmp_path, capsys, flight_url, monkeypatch
+):
+    database = tmp_path / "admin.sqlite3"
+    run = ["--database", str(database)]
+    admin_cli.main([*run, "bootstrap", "root@example.com", "--temporary-password", "123"])
+    store = SQLiteStore(database)
+    service = MonitoringService(store)
+    for tenant in ("alice", "bob", "carol"):
+        service.create_monitor(tenant, flight_url, "ten-minutes", interval_seconds=600)
+    change_one, calls = MonitoringService.change_interval, []
+
+    def busy(self, *args):
+        calls.append(args)
+        if len(calls) == 2:
+            raise Conflict("A monitor kept changing; run this again for the rest")
+        return change_one(self, *args)
+
+    monkeypatch.setattr(MonitoringService, "change_interval", busy)
+    command = ["change-interval", "600", "300", "--as", "root@example.com", "--reason", "Faster"]
+    capsys.readouterr()
+    assert admin_cli.main([*run, *command]) == 1
+    assert "run this again for the rest" in capsys.readouterr().err
+    assert len(service.monitors_checked_every(300)) == 1
+    assert admin_cli.main([*run, *command]) == 0
+    assert capsys.readouterr().out == "Monitors changed from 600 to 300 seconds: 2.\n"
+    assert len(service.monitors_checked_every(300)) == 3
+    # Nothing was changed without a record of who did it.
+    records = [item.data["detail"]["monitors"] for item in store.page("admin_audit").items]
+    assert sorted(records) == [2, 3]

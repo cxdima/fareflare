@@ -16,6 +16,7 @@ from fareflare.product_telegram import InboxSink, build_telegram
 from fareflare.public_browser import PublicGoogleFlightsProvider
 from fareflare.public_quotes import collection_refusal
 from fareflare.service import MonitoringService
+from fareflare.skiplagged import SkiplaggedFares
 from fareflare.store import DynamoStore
 from fareflare.webhooks import RoutedSink
 from fareflare.worker import Worker
@@ -51,7 +52,7 @@ def build_worker() -> Worker:
     provider = PublicGoogleFlightsProvider(
         os.environ.get("CHROME_BINARY"), os.environ.get("CHROMEDRIVER_PATH")
     )
-    return Worker(service, provider, sink)
+    return Worker(service, provider, sink, fares=SkiplaggedFares())
 
 
 def handler(event, context):

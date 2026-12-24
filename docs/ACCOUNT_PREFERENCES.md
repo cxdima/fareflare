@@ -47,14 +47,19 @@ After connecting once through the website, the [Telegram bot](TELEGRAM.md) offer
 | Style | A new low | The flight list |
 | --- | --- | --- |
 | Compact (default) | `🔥 New low · $191 (was $199)` / `DEN → DFW · Mar 14 · UA 414` / `3:50 PM → 6:54 PM` | One line per flight under a shared route heading |
-| Detailed | The same, plus `(was $199, −$8 · −4%)`, the flight length, `United · Economy · Total for 1 adult` and `Checked 11/22/2026 8:13 PM UTC` | Three lines per flight |
+| Detailed | The same, plus `(was $199, −$8 · −4%)`, the flight length, `United · Economy · Total for 1 adult` and `Price from 11/22/2026 8:13 PM UTC` | Three lines per flight |
 | Custom | Whatever your templates say | Whatever your templates say |
 
 The four alerts open the same way, so they can be told apart at a glance: `✈️ Now tracking`, `🔥 New low`, `🎯 Target reached` and `📈 Price rose`.
 
-**Include in alerts** lists only the details the selected style shows: flight numbers and times for Compact, and also the fare name and the time of the check for Detailed. These switches change alerts. The flight list always shows flight numbers and times, because they are what tell two flights on one route apart. A custom message says exactly what its wording says, so it offers no switches.
+**Include in alerts** lists only the details the selected style shows: flight numbers and times for Compact, and also the fare name and the time of the price for Detailed. These switches change alerts. The flight list always shows flight numbers and times, because they are what tell two flights on one route apart. A custom message says what its wording says, plus the two notes below when they apply, so it offers no switches.
 
-An alert that reaches Telegram ten minutes or more after its price was checked says when the check was made (`Checked 11/06/2026 8:00 AM UTC`), in every style and whatever the switches say. A price for more than one traveller says so beside the amount (`$382 for 2 adults`).
+Two things change what a price means, so every alert says them when they apply, whatever the switches say:
+
+- **An older price.** An alert that arrives ten minutes or more after its price was read says when that was (`Price from 11/06/2026 8:00 AM UTC`). It can be late, or the price source can have answered the check with a price it read earlier.
+- **Another kind of fare.** A price that may be for a Basic fare when your link leaves those out says so (`$191 · may be Basic`).
+
+Custom wording can place both itself, with `{late_note}` and `{fare_note}`. Wording without them gets them as a last line. A price for more than one traveller says so beside the amount in the built-in styles (`$382 for 2 adults`).
 
 Departure and arrival times are the airport's own clock times, shown in your 12- or 24-hour style (**Display → Clock**). They are read from the same page as the price, so a flight shows them after its first successful check; an arrival on a later day is marked `+1`. If the times cannot be read with certainty they are left out, and the price is still recorded. Dates are written short (`Mar 14`, or `Mar 14 – Mar 21` for a return trip); the year is added only when the day is too far ahead for the month and day to name it.
 
@@ -67,7 +72,7 @@ The compact list groups flights on the same route and day under one heading, in 
 • UA 1832 7:40→10:41 PM · $269 (low $219) · Paused
 ```
 
-A flight at its lowest recorded price is marked `🔥 at the low`; otherwise the row shows that low. "Low" always means the lowest price this monitor has recorded since it began tracking, not a market-wide low. A return trip adds a second line, `↩ 5:09→8:02 PM`.
+A flight at its lowest recorded price is marked `🔥 at the low`; otherwise the row shows that low. "Low" always means the lowest price this monitor has recorded since it began tracking, not a market-wide low, and prices that may be Basic have a low of their own. Those carry a `*` that the last line of the list explains (`* may be Basic`), unless your own wording shows `{fare_note}`. A return trip adds a second line, `↩ 5:09→8:02 PM`.
 
 **Flight list order** decides what comes first under a heading. **By departure** (the default) starts with the earliest flight; **By price** starts with the cheapest, and two flights at the same price keep their departure order. A flight with no recorded price, or no recorded times, comes last. Days and routes always stay in calendar order, so the cheapest flight of another day does not jump ahead. The bot offers the same choice under `/flights`.
 
@@ -80,7 +85,8 @@ The preview beside the settings is rendered by the service with the settings as 
 | One-way trip | One flight with its times. |
 | Round trip for two | A return flight and a price for two adults: the `↩` line and `for 2 adults`. |
 | Times not known yet | A flight before its first successful check: no times anywhere. |
-| Alert that arrives late | A price checked 25 minutes before the alert, which adds the `Checked …` line. |
+| Price that may be Basic | A price that may be for a Basic fare: `may be Basic` in an alert, and a `*` in the flight list. |
+| Older price | A price read 25 minutes before the alert, which adds the `Price from …` line. |
 
 The sample trip leaves sixteen weeks after the preview is made, so its dates are always ahead. With your own wording, the preview also remarks when a message does not show the price, or does not show which flight it is about. A remark is a note, not an error: the wording can be saved as it is.
 
@@ -98,7 +104,7 @@ Choose **Custom**. The editor starts from the style you had selected and lists e
 A separator such as `·` left beside a detail that has no value is dropped, a line with nothing left to show is removed, and repeated blank lines collapse. Words are never dropped; put them in `[square brackets]` with the detail they describe. The compact new-low alert, for example, is this template:
 
 ```text
-{emoji} **{headline}** · **{price_short}**[ {party_note}][ __(was {previous_low_short})__]
+{emoji} **{headline}** · **{price_short}**[ {party_note}][ · {fare_note}][ __(was {previous_low_short})__]
 {route} · {dates_short} · {flights}
 {times}
 [↩ {return_times}]
@@ -109,14 +115,14 @@ Templates are text, not programs. There are no conditions, loops, calculations o
 
 **Alert details**
 
-- Price: `price_short`, `previous_low_short`, `previous_price_short`, `change`, `change_percent`, `change_summary`, `price`, `previous_low`, `previous_price`
+- Price: `price_short`, `fare_note`, `previous_low_short`, `previous_price_short`, `change`, `change_percent`, `change_summary`, `price`, `previous_low`, `previous_price`
 - Alert: `emoji`, `headline`, `reason`
 - Trip: `route`, `dates_short`, `date_short`, `return_date_short`, `weekday`, `return_weekday`, `days_until`, `date`, `return_date`, `dates`, `origin`, `destination`
 - Flight: `flights`, `airline`, `stops`, `return_stops`, `cabin`, `passengers`
 - Times: `times`, `times_short`, `depart_time`, `arrive_time`, `duration`, `return_times`, `return_times_short`, `return_depart_time`, `return_arrive_time`, `return_duration`
 - More: `fare`, `total`, `party_note`, `details`, `observed_short`, `observed`, `late_note`, `itinerary`, `link`
 
-**List row details:** the Trip, Flight and Times details above, plus `price_short`, `low_note`, `low_short`, `low_status`, `price`, `low`, `status_note` (only when a flight needs attention), `status` and `checked`. A list heading may use the Trip details. Consecutive flights with the same heading share it.
+**List row details:** the Trip, Flight and Times details above, plus `price_short`, `fare_note`, `low_note`, `low_short`, `low_status`, `price`, `low`, `status_note` (only when a flight needs attention), `status` and `checked`. A list heading may use the Trip details. Consecutive flights with the same heading share it.
 
 `price_short` uses the currency's symbol and drops empty cents (`$246`); `price` keeps the currency code (`USD 246.00`) for wording that needs it. `times` is written out (`3:50 PM → 6:54 PM`) and `times_short` is the tight form the list uses (`3:50→6:54 PM`). `weekday` is the day of the week in English (`Sat`). `days_until` counts in your time zone from the day the price was checked, or from today in the flight list (`in 12 days`, `tomorrow`, `today`), and is empty once the departure day has passed. `stops` is `Nonstop`, `1 stop` or `2 stops`, and is empty while the flights of that direction are not known. A new low and a rebound are compared with the previous low; a reached target is compared with the previous price. Using `{link}` in a template replaces the **View flight** button. `GET /v1/preferences/telegram-templates` returns the authoritative list with descriptions, examples and groups, the styles with the switches each one uses, the name of every switch, the built-in templates, the limits, and what the preview can show (`previews` and `samples`).
 

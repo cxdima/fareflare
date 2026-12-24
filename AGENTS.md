@@ -16,8 +16,9 @@ covers the contribution process; this file is the short technical map.
 | `docs/` | Setup, architecture, operations and verification records |
 
 Key modules: `service.py` (monitoring use cases), `store.py` (SQLite/DynamoDB
-documents), `public_browser.py` and `public_quotes.py` (collection and quote
-validation), `outbox.py` (ordered delivery), `telegram_bot.py` (chat controls),
+documents), `sources.py` (which source checks a flight), `skiplagged.py` (prices from
+Skiplagged's search), `public_browser.py` and `public_quotes.py` (Google Flights and
+quote validation), `outbox.py` (ordered delivery), `telegram_bot.py` (chat controls),
 `message_templates.py` and `telegram_templates.py` (message styles), `portal.py`
 (the account application). See [docs/ARCHITECTURE_REVIEW.md](docs/ARCHITECTURE_REVIEW.md).
 
@@ -52,7 +53,7 @@ account, Google account or network access is needed for any of these.
 Name files `test_*.py` and functions `test_*`, describing behavior. Reuse the
 `store`, `service`, `clock` and `flight_url` fixtures; most tests run against both
 stores. Tests have a 60-second timeout and must not read real credentials or
-contact AWS, Google or Telegram. Coverage must stay at or above 80%. Cover tenant
+contact AWS, Google, Skiplagged or Telegram. Coverage must stay at or above 80%. Cover tenant
 isolation, retries, money handling and failure paths for any changed rule.
 
 ## Commits and pull requests

@@ -176,7 +176,7 @@
               <strong>{{ money(monitor.latest.amount_minor, monitor.latest.currency) }}</strong>
               <span class="price-context"
                 >{{ monitor.target.adults }} {{ monitor.target.adults === 1 ? 'adult' : 'adults' }},
-                {{ monitor.latest.fare_name || 'Economy' }}</span
+                {{ fareLabel(monitor.latest) || 'Economy' }}</span
               >
               @if (lowNote(monitor); as note) {
                 <span class="price-low" [class.price-at-low]="note.atLow">
@@ -192,6 +192,12 @@
                   >, {{ timestamp(monitor.latest.observed_at) }}</span
                 ></span
               >
+              @if (readEarlier(monitor.latest); as readAt) {
+                <span class="ticket-observation" [title]="timestamp(readAt)"
+                  >Price from {{ regional.ago(readAt, now()) }}
+                  <span class="visually-hidden">, {{ timestamp(readAt) }}</span></span
+                >
+              }
               @if (
                 monitor.stale &&
                 current(monitor) &&
@@ -204,11 +210,12 @@
               <span class="pending-mark" aria-hidden="true"
                 ><i class="bi bi-hourglass-split"></i
               ></span>
-              <strong class="price-pending">Awaiting first check</strong>
-              <span class="price-context"
-                >The first price usually arrives within a few minutes. This page updates by
-                itself.</span
-              >
+              @if (awaitsFirstCheck(monitor)) {
+                <strong class="price-pending">Awaiting first check</strong>
+                <span class="price-context">This page updates by itself.</span>
+              } @else {
+                <strong class="price-pending">No price yet</strong>
+              }
             }
           </div>
         </div>
@@ -365,7 +372,7 @@
           and choose your exact flights.
         </li>
         <li><strong>Copy the link</strong> from your browser’s address bar.</li>
-        <li><strong>Paste it here.</strong> The first price arrives within minutes.</li>
+        <li><strong>Paste it here</strong> and choose your alert.</li>
       </ol>
     </div>
     <img

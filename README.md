@@ -30,8 +30,8 @@
 <br>
 <img alt="quality" src="https://img.shields.io/badge/quality-30363d?style=flat-square">&nbsp;
 <a href="https://github.com/cxdima/fareflare/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/cxdima/fareflare/actions/workflows/ci.yml/badge.svg"></a>
-<a href="#testing"><img alt="1,362 Python tests, 94% coverage" src="https://img.shields.io/badge/pytest-1%2C362_·_94%25-c6ff4d?style=flat-square&logo=pytest&logoColor=white&labelColor=17141f"></a>
-<a href="#testing"><img alt="127 Playwright tests with axe" src="https://img.shields.io/badge/Playwright-127_·_axe-c6ff4d?style=flat-square&labelColor=17141f"></a>
+<a href="#testing"><img alt="More than 2,100 Python tests, 95% coverage" src="https://img.shields.io/badge/pytest-2%2C100%2B_·_95%25-c6ff4d?style=flat-square&logo=pytest&logoColor=white&labelColor=17141f"></a>
+<a href="#testing"><img alt="More than 140 Playwright tests with axe" src="https://img.shields.io/badge/Playwright-140%2B_·_axe-c6ff4d?style=flat-square&labelColor=17141f"></a>
 <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-c6ff4d?style=flat-square&labelColor=17141f"></a>
 
 **[Open Fareflare](https://fareflare.dev) · [How it works](#01--how-it-works) · [Alerts](#02--alerts) · [Developers](#03--developers) · [Architecture](#architecture) · [Sign-in](#sign-in-and-account-security) · [Run it yourself](#04--run-it-yourself)**
@@ -46,8 +46,9 @@ check and tells you when it reaches a new low or drops under your target. The sa
 flights are reachable from the website, a Telegram bot, a REST API, signed webhooks
 and MCP, so an AI assistant can work with them too.
 
-- **No Google account and no paid flight-data API.** Fareflare reads the public price
-  of the link you paste, with its own browser.
+- **No Google account and no paid flight-data API.** Fareflare reads public prices: most
+  one-way flights from [Skiplagged's free search](https://skiplagged.github.io/mcp/), the
+  others from Google Flights with its own browser.
 - **Recorded, never predicted.** Every price carries the time it was seen, and a check
   that recorded nothing stays a gap instead of being filled in.
 - **Free and open.** The hosted service at [fareflare.dev](https://fareflare.dev) is
@@ -56,8 +57,8 @@ and MCP, so an AI assistant can work with them too.
 
 > [!NOTE]
 > Fareflare checks prices periodically, so a fare can change between checks, and it
-> cannot promise the cheapest fare on the market. It is not affiliated with Google or
-> any airline. Screens in this README use example data.
+> cannot promise the cheapest fare on the market. It is not affiliated with Google,
+> Skiplagged or any airline. Screens in this README use example data.
 
 <br>
 
@@ -83,7 +84,7 @@ and MCP, so an AI assistant can work with them too.
 ```mermaid
 flowchart LR
     L(["Google Flights link"]) --> M["<b>Flight monitor</b><br/>route, date, rule"]
-    M --> W["<b>Worker</b><br/>opens the link in Chromium<br/>every 10 minutes or more"]
+    M --> W["<b>Worker</b><br/>looks up the flight's price<br/>every 5 minutes or more"]
     W --> O["<b>Recorded price</b><br/>amount, currency, time,<br/>fare, flight times"]
     O --> R{"<b>Your rule</b><br/>new low? below target?"}
     R -->|yes| A["<b>Alert</b><br/>dashboard · Telegram<br/>webhook · MCP"]
@@ -181,14 +182,16 @@ applications can be revoked in **Account settings → Connections**.
 
 ## Architecture
 
-<img src="docs/readme/architecture.webp" width="100%" alt="Architecture. People and tools (website, Telegram, REST API, MCP clients) reach API Gateway over HTTPS on your domain, which invokes the API Lambda (Python 3.12, FastAPI, arm64 container) backed by one DynamoDB table; the API sends reset and confirmation email through Amazon SES. EventBridge runs the Worker Lambda (Chromium and Selenium) every 1, 5 or 15 minutes; it reads the public Google Flights price, records it in DynamoDB, and delivers alerts to the Telegram Bot API, signed webhooks and the dashboard inbox.">
+<img src="docs/readme/architecture.webp" width="100%" alt="Architecture. People and tools (website, Telegram, REST API, MCP clients) reach API Gateway over HTTPS on your domain, which invokes the API Lambda (Python 3.12, FastAPI, arm64 container) backed by one DynamoDB table; the API sends reset and confirmation email through Amazon SES. EventBridge runs the Worker Lambda (Chromium and Selenium) every 1, 5 or 15 minutes; it reads public prices from Skiplagged's search and Google Flights, records them in DynamoDB, and delivers alerts to the Telegram Bot API, signed webhooks and the dashboard inbox.">
 
 ### Who owns what
 
 | Concern | Owner | Where |
 |---|---|---|
 | Decoding a Google Flights link into a flight identity | Link importer | [`links.py`](src/fareflare/links.py) · [`search_links.py`](src/fareflare/search_links.py) |
-| Reading the public price, with retries for Google's error page and browser crashes | Worker Lambda | [`public_browser.py`](src/fareflare/public_browser.py) · [`worker.py`](src/fareflare/worker.py) |
+| Which source checks a flight, and one worker run | Worker Lambda | [`sources.py`](src/fareflare/sources.py) · [`worker.py`](src/fareflare/worker.py) |
+| Reading a price from Skiplagged's search | Worker Lambda | [`skiplagged.py`](src/fareflare/skiplagged.py) |
+| Reading a price from Google Flights, with retries for its error page and browser crashes | Worker Lambda | [`public_browser.py`](src/fareflare/public_browser.py) |
 | Monitors, observations, rules and the event → outbox chain | Monitoring service | [`service.py`](src/fareflare/service.py) · [`outbox.py`](src/fareflare/outbox.py) |
 | Accounts, sessions, passkeys, two-step codes, resets, API keys | Account service | [`accounts.py`](src/fareflare/accounts.py) · [`passkeys.py`](src/fareflare/passkeys.py) · [`totp.py`](src/fareflare/totp.py) |
 | HTTP API, CSP, cookies, CSRF, the crawlable public pages | Portal | [`portal.py`](src/fareflare/portal.py) · [`site_content.py`](src/fareflare/site_content.py) |
@@ -208,7 +211,7 @@ fareflare/
 ├── src/fareflare/          Python package: domain, accounts, API, MCP, collectors, delivery
 ├── web/                    Angular 22 website and workspace, Playwright + axe tests
 │   └── public/assets/      Artwork, scroll sequences and their generation prompts
-├── tests/                  1,362 Python tests: behavior, security, integration, fixtures
+├── tests/                  Python tests: behavior, security, integration, fixtures
 ├── infra/                  Terraform: API, worker, DynamoDB, schedule, alarms, domain, SES
 ├── examples/               Synthetic demo, signed-webhook receiver, release smoke test
 ├── docs/                   Setup, integrations, operations, design and verification records
@@ -260,8 +263,9 @@ Open `http://localhost:8001/register` and create an account. Data stays in
 written to `.fareflare/outbox/` instead of being sent. Use `localhost` rather than
 `127.0.0.1` so passkeys work.
 
-Live collection needs Chromium and a matching ChromeDriver. Run one bounded pass in
-another terminal, and schedule it for continuous monitoring:
+Run one bounded pass of the worker in another terminal, and schedule it for continuous
+monitoring. Flights that Google Flights prices also need Chromium and a matching
+ChromeDriver; those that Skiplagged's search lists do not:
 
 ```sh
 PYTHONPATH=src .venv/bin/python -m fareflare.product_cli worker --limit 5
@@ -286,7 +290,7 @@ Run `make help` for every command.
 | `FAREFLARE_EMAIL` · `FAREFLARE_EMAIL_FROM` | `off` | `ses` sends account email through Amazon SES; `file` writes it to a folder |
 | `FAREFLARE_SEARCH_ENABLED` | `false` | Admit the constrained route searches |
 | `FAREFLARE_MONITOR_LIMIT` | `100` | Flights per account |
-| `FAREFLARE_MIN_INTERVAL` | `600` | Minimum requested check interval, in seconds |
+| `FAREFLARE_MIN_INTERVAL` | `300` | Minimum requested check interval, in seconds |
 | `FAREFLARE_GLOBAL_TARGET_LIMIT` | `100` | Distinct targets the deployment will collect |
 | `FAREFLARE_BILLING_ENABLED` | `false` | Must stay `false`: billing refuses to start until a payment integration exists |
 
@@ -308,10 +312,10 @@ monitoring and rollback. Self-hosting uses your own infrastructure and can cost 
 ## Testing
 
 ```sh
-make check                          # compile, type-check, Ruff, 1,362 tests with coverage
+make check                          # compile, type-check, Ruff, Python tests with coverage
 npm --prefix web run format:check   # Prettier
 npm --prefix web run build          # production build
-npm --prefix web test               # 127 Playwright tests, with axe accessibility scans
+npm --prefix web test               # Playwright tests, with axe accessibility scans
 ```
 
 The browser tests run against the real Python server and check the strict content
@@ -340,6 +344,6 @@ every push, and dependency review on pull requests.
 <div align="center">
 
 <sub>Artwork generated with Higgsfield and composed in this repository; the figures are rendered from HTML in <code>docs/readme/src</code> (prompts in <code>docs/readme/src/art/PROMPTS.md</code>).<br>
-Fareflare is <a href="LICENSE">MIT licensed</a>. Google Flights, airline names and marks belong to their owners; Fareflare is independent and not affiliated with or endorsed by them.</sub>
+Fareflare is <a href="LICENSE">MIT licensed</a>. Google Flights, Skiplagged, airline names and marks belong to their owners; Fareflare is independent and not affiliated with or endorsed by them.</sub>
 
 </div>

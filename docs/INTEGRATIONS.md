@@ -15,8 +15,9 @@ options. `PUT /v1/preferences` preserves omitted fields; MCP exposes
 Monitor, history and alert lists return `next_cursor`; follow it with the same endpoint.
 Monitor pages also include `active_count`: account quota usage across all pages,
 including paused monitors and excluding stopped or expired monitors with released quota.
-Lows mean lowest observed since that monitor began tracking.
-Collection timestamps do not prove when Google's upstream fare last refreshed.
+A low is the lowest price recorded since that monitor began, counted separately for prices
+marked `may be Basic`. Collection timestamps do not prove when a source last refreshed its
+fare; `observation.priced_at` says so where the source does.
 
 The local MCP adapter is stdio, using the official SDK; it calls the API and owns no scheduler.
 Set `FAREFLARE_API_URL` and `FAREFLARE_API_KEY` for a different API. Remote URLs
@@ -70,12 +71,16 @@ Alerts use `type: "flight.price_alert"`; `data` contains `monitor_id`, `reason`,
 `observation`, `itinerary`, and `previous`. `previous.price_minor` and
 `previous.low_minor` are the monitor's own last price and lowest price before this
 observation, or `null` for its first; an alert queued by an earlier release omits
-`previous`. Prices retain their currency, minor units, and timestamp. A monitor
-read from `GET /v1/monitors` carries the same running low as `low_minor`, `null`
-until its first price is recorded.
+`previous`. Both are of prices with the observation's own `fare_note`. Prices retain
+their currency, minor units, and timestamp. A monitor read from `GET /v1/monitors` carries
+the low of its latest price's kind as `low_minor`, and when it recorded the first price of
+that kind as `low_since`. Both are `null` until its first price is recorded.
 `observation.schedule` lists the airport-local departure and arrival clock times
 for each direction (`departs`, `arrives` as 24-hour `HH:MM`, `arrival_day_offset`,
 `duration_minutes`), or is `null` when they could not be read with certainty.
+`observation.fare_note` is `may be Basic` when the link leaves Basic fares out and the
+price may be for one; compare only prices with the same note. `observation.priced_at` is
+when the source read the price, if it says so. It can be well before `observed_at`.
 The `webhook-id`, `webhook-timestamp`, and `webhook-signature` headers follow
 [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md).
 Use `fareflare.webhook_http.verify_webhook(secret, raw_body, headers)` or a compatible
@@ -98,9 +103,11 @@ them. Deployed delivery must be explicitly enabled in Terraform.
 
 ## Collection cost and batching
 
-Fareflare collects public Google Flights pages directly. Shared targets avoid duplicate checks for
-identical pricing inputs. Customer-specific policies and notification destinations
-do not create extra targets.
+Fareflare asks Skiplagged's free search for the flights it lists and opens public Google
+Flights pages for the others ([price sources](OPERATIONS.md#price-sources)). Shared
+targets avoid duplicate checks for identical pricing inputs. Customer-specific policies
+and notification destinations do not create extra targets. Flights that one search
+answers for share it within a run.
 
 `PublicGoogleFlightsProvider.batch()` reuses one anonymous browser for compatible
 targets, up to 20 attempts. It resets page/cookies/storage between targets, opens a

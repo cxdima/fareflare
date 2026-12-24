@@ -37,7 +37,7 @@ description: Triage a Google Flights link that Fareflare refused or misread — 
    ```bash
    docker run --rm --platform linux/arm64 -e AWS_LAMBDA_FUNCTION_NAME=local-verify \
      -v "$PWD/src/fareflare:/var/task/fareflare:ro" --entrypoint python fareflare-worker:<tag> \
-     -m fareflare.cli quote "$(cat .fareflare/link-<name>/url.txt)" \
+     -m fareflare.cli quote "$(cat .fareflare/link-<name>/url.txt)" --source google \
      --chrome-binary /usr/bin/chromium --chromedriver /usr/bin/chromedriver
    ```
 

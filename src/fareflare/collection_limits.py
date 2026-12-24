@@ -1,4 +1,8 @@
-"""A shared pause when Google refuses multiple flights across worker runs."""
+"""Shared pauses: how long every flight of a source waits after it turned one away.
+
+Skiplagged says how long to wait when its limit is reached. Google says nothing, so
+refusals of several flights across worker runs are counted here instead.
+"""
 
 from __future__ import annotations
 
@@ -6,10 +10,10 @@ from collections.abc import Callable, Iterator
 from contextlib import suppress
 
 from fareflare.contracts import RETRY_SECONDS
+from fareflare.sources import GOOGLE, SOURCES, Source
 from fareflare.store import Conflict, Document, Store
 
-# Keep the previous key so an outstanding five-minute pause survives an upgrade.
-KEY = "collection:google-challenge"
+KEY = GOOGLE.pause_key
 CHALLENGE_PAUSE_SECONDS = 5 * 60
 REFUSALS_FOR_OUTAGE = 5
 WINDOW_SECONDS = 60 * 60
@@ -18,8 +22,21 @@ WINDOW_SECONDS = 60 * 60
 MAX_ROUND_FLIGHTS = 1000
 
 
-def collection_limit(store: Store) -> Document:
-    return store.get(KEY) or Document(KEY, "provider_limits", {})
+def collection_limit(store: Store, source: Source = GOOGLE) -> Document:
+    return store.get(source.pause_key) or Document(source.pause_key, "provider_limits", {})
+
+
+def pauses(store: Store) -> dict[str, int]:
+    """When each source, by name, can next be asked."""
+    return {source.name: collection_limit(store, source).due for source in SOURCES}
+
+
+def pause(store: Store, source: Source, until: int) -> None:
+    """Hold every flight of a source. A conflict means another run has just done so."""
+    limit = collection_limit(store, source)
+    until = max(limit.due, until)
+    with suppress(Conflict):
+        store.commit([limit.update(limit.data, due=until, expires_at=until)])
 
 
 def outage(limit: Document, now: int) -> bool:
@@ -38,10 +55,13 @@ def outage_turns(
     limit: Document,
     partition: str,
     due_by: int,
+    mine: Callable[[Document], bool],
     watching: Callable[[Document], bool],
     should_continue: Callable[[], bool] | None,
 ) -> Iterator[tuple[str, list[str]]]:
     """One oldest due flight per account. Persist only the order of flight keys.
+
+    ``mine`` tells the flights Google checks from the others.
 
     A saved turn is a hint. The caller checks the target and its watchers again
     before claiming it. If all saved turns went away, start a new round now.
@@ -61,6 +81,8 @@ def outage_turns(
             return
         page = store.page(partition, due_by, limit=left, cursor=cursor)
         for target in page.items:
+            if not mine(target):
+                continue
             active = False
             for identifier in target.data.get("subscribers", []):
                 if should_continue is not None and not should_continue():

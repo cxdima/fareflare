@@ -36,14 +36,14 @@
     <section aria-labelledby="status-services">
       <h2 id="status-services" class="status-section-title">Services</h2>
       <ul class="status-list">
-        @for (item of current.components; track item.id) {
+        @for (item of services(); track item.id) {
           <li>
             <div>
-              <h3>{{ name(item) }}</h3>
-              <p>{{ detail(item) }}</p>
+              <h3>{{ item.name }}</h3>
+              <p>{{ item.detail }}</p>
             </div>
             <span class="status-pill" [attr.data-status]="item.status">{{
-              label(item.status)
+              item.status === 'none' ? 'No recent checks' : label(item.status)
             }}</span>
           </li>
         }
@@ -53,46 +53,63 @@
     <section class="status-history" aria-labelledby="status-history">
       <div class="status-history-heading">
         <h2 id="status-history" class="status-section-title">Price checks, last 24 hours</h2>
-        @if (checks(); as item) {
-          <p>{{ item.succeeded ?? 0 }} of {{ item.checks ?? 0 }} recorded a price</p>
+        @if (checks()?.last_run_at; as last) {
+          <p>Last run at {{ time(last) }}</p>
         }
       </div>
-      <ol class="status-hours">
-        @for (item of current.hours; track item.start) {
-          <li [attr.data-status]="item.status" [attr.title]="hourSummary(item)">
-            <span class="visually-hidden">{{ hourSummary(item) }}</span>
-          </li>
-        }
-      </ol>
+      @for (day of days(); track day.id) {
+        <div class="status-day-heading">
+          <h3 [id]="'status-day-' + day.id">{{ day.name }}</h3>
+          <p>{{ day.succeeded }} of {{ day.checks }} recorded a price</p>
+        </div>
+        <ol
+          class="status-hours"
+          [class.status-hours-short]="days().length > 1"
+          [attr.aria-labelledby]="'status-day-' + day.id"
+        >
+          @for (item of day.hours; track item.start) {
+            <li [attr.data-status]="item.status" [attr.title]="hourSummary(item)">
+              <span class="visually-hidden">{{ hourSummary(item) }}</span>
+            </li>
+          }
+        </ol>
+      }
       <div class="status-axis" aria-hidden="true"><span>24 hours ago</span><span>Now</span></div>
       <ul class="status-legend" aria-label="What the bars mean">
         <li data-status="operational">Working</li>
-        <li data-status="degraded">Many checks failed</li>
+        <li data-status="degraded">Many failed or waited</li>
         <li data-status="major">Almost all failed</li>
-        <li data-status="none">No record</li>
+        <li data-status="none">No checks</li>
       </ul>
       <details class="status-table">
         <summary>Hour by hour</summary>
-        <div class="table-responsive">
+        <div
+          class="table-responsive"
+          tabindex="0"
+          role="region"
+          aria-label="Price checks hour by hour"
+        >
           <table class="table">
-            <caption class="visually-hidden">
-              Price checks in each of the last 24 hours
+            <caption>
+              Checks that recorded a price, of those made.
             </caption>
             <thead>
               <tr>
                 <th scope="col">Hour starting</th>
-                <th scope="col">Recorded a price</th>
-                <th scope="col">Could not finish</th>
+                @for (day of days(); track day.id) {
+                  <th scope="col">{{ day.name }}</th>
+                }
                 <th scope="col">Alerts sent</th>
                 <th scope="col">State</th>
               </tr>
             </thead>
             <tbody>
-              @for (item of current.hours; track item.start) {
+              @for (item of current.hours; track item.start; let index = $index) {
                 <tr>
-                  <th scope="row">{{ hour(item) }}</th>
-                  <td>{{ item.runs ? item.collected : '–' }}</td>
-                  <td>{{ item.runs ? item.failed : '–' }}</td>
+                  <th scope="row">{{ hour(item.start) }}</th>
+                  @for (day of days(); track day.id) {
+                    <td>{{ hourShare(day, index) }}</td>
+                  }
                   <td>{{ item.runs ? item.alerts_sent : '–' }}</td>
                   <td>{{ label(item.status) }}</td>
                 </tr>
@@ -103,10 +120,9 @@
       </details>
     </section>
     <p class="status-note">
-      A single failed check is tried again 15 minutes later. If Google keeps refusing checks across
-      flights, Fareflare checks one flight every 15 minutes. Accounts take turns, starting with the
-      oldest due flight in each account. Normal checks resume as soon as a price is verified. Times
-      are shown in your device’s time zone.
+      A failed check is made again.
+      <a href="/guides/reading-flight-price-alerts">How often prices are checked</a>. Times are
+      shown in your device’s time zone.
     </p>
   } @else if (failed()) {
     <section class="status-banner" data-status="major" role="alert">

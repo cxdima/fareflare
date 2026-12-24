@@ -1,21 +1,32 @@
 """Google can turn away a worker across flights and across cold starts."""
 
-import json
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
 from fareflare.collection_limits import KEY, WINDOW_SECONDS, collection_limit
 from fareflare.contracts import CHECK_INTERVAL_SECONDS, RETRY_SECONDS, CollectionFailure, Reading
+from fareflare.links import itinerary_link
 from fareflare.service import MonitoringService
 from fareflare.store import Conflict, Document
 from fareflare.worker import Worker
 from tests.test_links import change_token
 
+# Flights only Google prices, because their prices are in yen.
 URLS = [
-    json.loads((Path(__file__).parent / "fixtures" / name).read_text())["page"]["url"]
-    for name in ("public_booking_usd.json", "selected_two_adults.json", "selected_jpy.json")
+    itinerary_link(
+        [
+            {
+                "date": "2027-03-14",
+                "legs": [
+                    {"origin": "DEN", "destination": "DFW", "airline": "UA", "number": number}
+                ],
+            }
+        ],
+        adults=adults,
+        currency="JPY",
+    )
+    for number, adults in (("414", 1), ("414", 2), ("1565", 1))
 ]
 
 
@@ -75,6 +86,8 @@ def test_shared_pause_rotates_oldest_first_and_never_charges_waiting_flights(
         clock[0] = resume + i * RETRY_SECONDS
         result = worker.tick(max_targets=5, period_seconds=60)
         assert result["outage_probe"] and result["failure_codes"] == {"timeout": 1}
+        # The other flights waited in this run too.
+        assert result["sources"]["google"] == {"collected": 0, "failed": 1, "held": 1}
         assert worker.tick(max_targets=5)["outage_wait_seconds"] == RETRY_SECONDS
     checked = [call.args[0]["id"] for call in provider.collect.call_args_list]
     assert checked == [doc.data["spec"]["id"] for doc in before] * 2

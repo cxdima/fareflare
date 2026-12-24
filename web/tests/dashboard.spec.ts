@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { readFile, readdir } from 'node:fs/promises';
 
-import { mock, monitor, flightUrl, observation } from './fixtures';
+import { mock, monitor, flightUrl, observation, priceSources } from './fixtures';
 
 test('sign in, create a monitor with CSRF and idempotency, and keep credentials out of browser storage', async ({
   page,
@@ -332,6 +332,9 @@ test('edit alerts, retry a failed delivery, mute notifications, and revoke MCP a
   await expect(page.getByText(/Alert below \$199.95/)).toBeVisible();
   expect(calls.find((item) => item.path.endsWith('/policy'))?.body.threshold_minor).toBe(19995);
   await page.getByRole('link', { name: 'Alert activity' }).click();
+  // The history says what the alert said: what the fare may be, and that its price was older.
+  await expect(page.locator('.alert-price')).toContainText('may be Basic');
+  await expect(page.locator('.alert-flight')).toContainText(/Price from .*\d{1,2}:\d{2}/);
   await page.getByRole('button', { name: /Retry delivery/ }).click();
   expect(
     calls.some((item) => item.path === '/v1/alerts/alert/retry' && item.csrf === 'csrf-test'),
@@ -540,4 +543,33 @@ test('collection and delivery choices survive collapsing their disclosure before
   const creation = calls.find((call) => call.path === '/v1/monitors' && call.method === 'POST');
   expect(creation?.body.interval_seconds).toBe(1800);
   expect(creation?.body.webhook_id).toBe('receiver');
+});
+
+test('an interval that not every flight can keep says so while it is chosen', async ({ page }) => {
+  await mock(page);
+  await page.route('**/v1/config', (route) =>
+    route.fulfill({
+      json: {
+        product_name: 'Fareflare',
+        billing_enabled: false,
+        registration_mode: 'open',
+        limits: { monitors: 3, min_interval_seconds: 300 },
+        sources: priceSources,
+      },
+    }),
+  );
+  await page.goto('/app');
+  await page.getByRole('button', { name: 'Watch a flight', exact: true }).click();
+  await page.getByText('Check frequency and alert destination', { exact: true }).click();
+  const words =
+    'Flights priced on Google Flights are checked no more often than every 10 minutes: sample round trips.';
+  const note = page.getByText(words, { exact: true });
+  const interval = page.getByLabel('Check interval');
+  await expect(interval).toHaveValue('300');
+  await expect(note).toBeVisible();
+  await expect(interval).toHaveAccessibleDescription(words);
+  await expect(page.getByText(/priced on Skiplagged/)).toHaveCount(0);
+  await interval.selectOption('1800');
+  await expect(note).toHaveCount(0);
+  await expect(interval).toHaveAccessibleDescription('');
 });

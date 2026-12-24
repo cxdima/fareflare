@@ -1,3 +1,5 @@
+/** A place prices come from: which flights it has, and how often it is asked at most. */
+export type PriceSource = { name: string; flights: string; min_interval_seconds: number };
 export type ProductConfig = {
   product_name: string;
   billing_enabled: boolean;
@@ -9,6 +11,9 @@ export type ProductConfig = {
   capabilities?: { route_searches?: boolean };
   /** What a link may be, as one sentence per kind: written by the server's limits table. */
   supported?: { flights: string; route_searches: string };
+  sources?: PriceSource[];
+  /** From this age on, a price is shown with the time it was read. */
+  old_price_seconds?: number;
 };
 export type Account = {
   id: string;
@@ -53,6 +58,10 @@ export type Observation = {
   currency: string;
   observed_at: number;
   fare_name: string | null;
+  /** What the fare may be, when the link asks for another kind. */
+  fare_note?: string | null;
+  /** When the source read the price, which can be well before the check. */
+  priced_at?: number | null;
   price_basis: 'total' | 'unspecified';
   source: string;
   observed_offer?: {
@@ -85,8 +94,9 @@ export type Monitor = {
   interval_seconds: number;
   created_at?: number;
   latest: Observation | null;
-  /** The lowest total this monitor has recorded since it started. */
+  /** The lowest total recorded since `low_since`, of the latest one's kind of fare. */
   low_minor?: number | null;
+  low_since?: number | null;
   stale: boolean;
   last_error: string | null;
   collection_failures?: number;
@@ -203,6 +213,22 @@ export type MessagePreview = {
 };
 
 export type StatusLevel = 'operational' | 'degraded' | 'major' | 'unknown';
+/** Checks made in some time, and how they went. */
+export interface CheckCounts {
+  collected: number;
+  failed: number;
+  status: 'operational' | 'degraded' | 'major' | 'none';
+}
+export interface StatusSource {
+  id: string;
+  name: string;
+  /** The flights it prices, in words. */
+  flights: string;
+  /** How its latest checks went, or 'none' when there were none. */
+  status: StatusLevel | 'none';
+  checks: number;
+  succeeded: number;
+}
 export interface StatusComponentReport {
   id: string;
   status: StatusLevel;
@@ -211,14 +237,14 @@ export interface StatusComponentReport {
   checks?: number;
   succeeded?: number;
   sent?: number;
+  /** Price checks by where the price comes from. */
+  sources?: StatusSource[];
 }
-export interface StatusHour {
+export interface StatusHour extends CheckCounts {
   start: number;
   runs: number;
-  collected: number;
-  failed: number;
   alerts_sent: number;
-  status: 'operational' | 'degraded' | 'major' | 'none';
+  sources?: Record<string, CheckCounts>;
 }
 export interface StatusReport {
   status: StatusLevel;
@@ -285,6 +311,7 @@ export type AdminUser = {
     observed_at: number | null;
     amount_minor: number | null;
     currency: string | null;
+    fare_note?: string | null;
   }[];
   api_keys: { name: string; created_at: number | null; expires_at: number; revoked: boolean }[];
   passkeys: { name: string; provider: string; created_at: number; last_used_at: number | null }[];
@@ -342,6 +369,8 @@ export type AdminOverview = {
 export type AdminFlight = {
   id: string;
   state: 'collecting' | 'blocked' | 'idle';
+  /** Where its next price comes from. */
+  source: 'skiplagged' | 'google';
   target: Monitor['target'];
   latest: Observation | null;
   failures: number;
