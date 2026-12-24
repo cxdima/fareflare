@@ -73,6 +73,9 @@ Notable changes to Fareflare. The format follows
 - **Route searches that include Basic fares are refused**, with the setting to
   choose: Economy (exclude Basic). Route-search prices are only read for fares without
   Basic, so such links used to be accepted and then fail every check.
+- **The website is built with newer tools**, without the known vulnerabilities of the
+  versions before: Angular's build tools 22.3.2, Vite 8.3.8, domutils 4.1.2 and css-what
+  8.1.0. They only build the website, which does not change.
 
 ### Fixed
 
