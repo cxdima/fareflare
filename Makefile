@@ -2,6 +2,8 @@
 
 PYTHON ?= .venv/bin/python
 PYTHON_SOURCES = src tests scripts examples web/tests/serve_portal.py
+# One test process for each processor; one that runs out of tests takes over some of another's.
+PARALLEL = -n auto --dist worksteal
 
 help:
 	@echo "make install       Install locked Python development dependencies"
@@ -40,7 +42,7 @@ mcp:
 	@PYTHONPATH=src $(PYTHON) -m fareflare.cli mcp
 
 test:
-	@$(PYTHON) -m pytest
+	@$(PYTHON) -m pytest $(PARALLEL)
 
 lint:
 	@$(PYTHON) scripts/check_locks.py
@@ -54,7 +56,7 @@ format:
 check: lint
 	@$(PYTHON) -m compileall -q src/fareflare
 	@$(PYTHON) -m pyright
-	@$(PYTHON) -m pytest --cov=fareflare --cov-report=term-missing
+	@$(PYTHON) -m pytest $(PARALLEL) --cov=fareflare --cov-report=term-missing
 
 demo:
 	@PYTHONPATH=src $(PYTHON) -m fareflare.cli demo

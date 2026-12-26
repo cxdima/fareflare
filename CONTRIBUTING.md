@@ -42,7 +42,8 @@ npm --prefix web test
 ```
 
 `make check` runs Ruff (lint and formatting), compiles Python, runs Pyright, and
-executes pytest with an 80% minimum coverage threshold for `fareflare`. `make format`
+executes pytest with an 80% minimum coverage threshold for `fareflare`. The tests run
+side by side, one process for each processor, so none may depend on another. `make format`
 applies Ruff's fixes and formatting; Claude Code sessions started at the repository root
 apply them to each Python file they edit (`.claude/settings.json`). Add behavioral tests for changed
 rules, tenant isolation, retries, money handling, and failure paths. Backend tests

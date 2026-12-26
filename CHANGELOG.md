@@ -76,6 +76,8 @@ Notable changes to Fareflare. The format follows
 - **The website is built with newer tools**, without the known vulnerabilities of the
   versions before: Angular's build tools 22.3.2, Vite 8.3.8, domutils 4.1.2 and css-what
   8.1.0. They only build the website, which does not change.
+- **`make check` and `make test` run the Python tests side by side**, one process for each
+  processor. Run `make install` first: it adds pytest-xdist.
 
 ### Fixed
 
