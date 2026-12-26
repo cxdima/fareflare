@@ -364,8 +364,8 @@ def _merged(
     if newest.data.get("latest"):
         data["latest"] = {**newest.data["latest"], "target_id": new}
     if blocked:
-        for field in ("failures", "last_error", "link_refusal"):
-            data[field] = blocked.data.get(field)
+        for name in ("failures", "last_error", "link_refusal"):
+            data[name] = blocked.data.get(name)
     # Where the merged target lives follows from both: departed, unreadable, watched or not.
     if any(doc.partition == EXPIRED for doc in both):
         partition = EXPIRED
