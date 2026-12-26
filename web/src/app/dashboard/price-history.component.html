@@ -98,8 +98,9 @@
           </svg>
         </div>
         <div class="chart-dates" aria-hidden="true">
-          <span>{{ timestamp(data.first.observed_at) }}</span
-          ><span>{{ timestamp(data.latest.observed_at) }}</span>
+          <span>{{ timestamp(data.first.observed_at) }}</span><span>{{
+            timestamp(data.latest.observed_at)
+          }}</span>
         </div>
         <figcaption>
           {{ data.compared.length }}

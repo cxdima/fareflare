@@ -78,6 +78,9 @@ Notable changes to Fareflare. The format follows
   8.1.0. They only build the website, which does not change.
 - **`make check` and `make test` run the Python tests side by side**, one process for each
   processor. Run `make install` first: it adds pytest-xdist.
+- **Dependencies are up to date**, among them Angular 22.3.3, Bootstrap 5.3.9, FastAPI 0.168.3,
+  httpx 0.29.0, boto3 1.45.5, Selenium 4.55.0 and webauthn 3.1.0. Run `make install` and
+  `make build` after updating.
 
 ### Fixed
 

@@ -2,8 +2,7 @@
   <div>
     <h1>Account settings</h1>
     <p>
-      Signed in as <strong>{{ session.account()?.username }}</strong
-      >.
+      Signed in as <strong>{{ session.account()?.username }}</strong>.
     </p>
   </div>
 </div>
@@ -49,8 +48,11 @@
       <ul class="connection-list">
         @for (grant of grants(); track grant.id) {
           <li>
-            <strong>{{ grant.client_name }}</strong
-            ><button type="button" class="btn btn-outline-primary" (click)="revoking.set(grant)">
+            <strong>{{ grant.client_name }}</strong><button
+              type="button"
+              class="btn btn-outline-primary"
+              (click)="revoking.set(grant)"
+            >
               Revoke access<span class="visually-hidden"> for {{ grant.client_name }}</span>
             </button>
           </li>
