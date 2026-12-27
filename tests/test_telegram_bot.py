@@ -663,7 +663,7 @@ def test_native_rule_prompt_confirms_locale_price_and_preserves_rebound_setting(
     rules = _press(native_bot, saved, "New observed lows")
     _press(native_bot, rules, "Set minimum drop")
     preview = _call(native_bot, "0")
-    assert "Alert on every new observed low." in preview.text
+    assert "Alert on every new observed low and big drop." in preview.text
     assert "Minimum drop: none" in _press(native_bot, preview, "Save alert rule").text
     policy = service.get_monitor(tenant, monitor["id"])["policy"]
     assert (

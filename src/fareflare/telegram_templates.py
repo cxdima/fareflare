@@ -116,7 +116,7 @@ _ALERT = (
         Placeholder("price_short", "The recorded price with a currency symbol", "$246"),
         _FARE_NOTE,
         Placeholder(
-            "was", "The price before this one, and the old low if that was another", "was $254"
+            "was", "What the price was before, and the low if that was another", "was $254"
         ),
         Placeholder("previous_low_short", "The low before this price", "$254"),
         Placeholder("previous_price_short", "The price recorded before this one", "$259"),

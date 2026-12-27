@@ -782,7 +782,7 @@ _SAMPLE_RETURN = ("2231", {"departs": "17:09", "arrives": "18:14", "duration_min
 _SAMPLE_ALERTS: dict[str, tuple[int, int | None, int | None]] = {
     "tracking_started": (19100, None, None),
     "new_low": (19100, 20400, 19900),
-    "price_drop": (20400, 21900, 19100),
+    "price_drop": (19900, 21900, 19100),
     "below_price": (19100, 20400, 19900),
     "rebound": (21100, 19100, 19100),
 }

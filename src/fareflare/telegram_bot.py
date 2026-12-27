@@ -852,7 +852,7 @@ class TelegramBot:
                 self._travellers(target),
                 "Currency: " + target["currency"],
                 "",
-                "Alert on a new observed low.",
+                "Alert on a new observed low or a big drop.",
                 f"Checks requested every {interval // 60} min. A price is not available until the first check.",
                 "",
                 "Confirm to add this flight to your account.",
@@ -1046,11 +1046,11 @@ class TelegramBot:
                 "min_drop_minor": amount,
             }
             description = (
-                "Alert on a new observed low after a drop of at least "
+                "Alert on a new observed low or a big drop, of at least "
                 + short_price(amount, currency, prefs.locale)
                 + "."
                 if amount
-                else "Alert on every new observed low."
+                else "Alert on every new observed low and big drop."
             )
         else:
             updated = {

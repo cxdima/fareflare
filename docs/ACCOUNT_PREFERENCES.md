@@ -78,7 +78,7 @@ A flight at its lowest recorded price is marked `🔥 at the low`; otherwise the
 
 ### The preview
 
-The preview beside the settings is rendered by the service with the settings as they stand, saved or not, and nothing is sent. **Message** chooses one of the four alerts or the flight list. **Sample** chooses the situation the sample data is in, because a message has to read well in all of them:
+The preview beside the settings is rendered by the service with the settings as they stand, saved or not, and nothing is sent. **Message** chooses one of the five alerts or the flight list. **Sample** chooses the situation the sample data is in, because a message has to read well in all of them:
 
 | Sample | What it shows |
 | --- | --- |
@@ -92,7 +92,7 @@ The sample trip leaves sixteen weeks after the preview is made, so its dates are
 
 ### Writing your own
 
-Choose **Custom**. The editor starts from the style you had selected and lists every available detail under a heading (Price, Alert, Trip, Flight, Times, More) with an example of what it shows; choosing one adds it where the cursor is. **Reset this message to** Compact or Detailed replaces the message being edited with that style's wording and leaves the other messages alone. The preview follows the wording as you type and says what is wrong with a template before you save it. There are six templates: `tracking_started`, `new_low`, `below_price`, `rebound`, `flight_group` (an optional list heading) and `flight_row`. A message without its own template uses the compact wording.
+Choose **Custom**. The editor starts from the style you had selected and lists every available detail under a heading (Price, Alert, Trip, Flight, Times, More) with an example of what it shows; choosing one adds it where the cursor is. **Reset this message to** Compact or Detailed replaces the message being edited with that style's wording and leaves the other messages alone. The preview follows the wording as you type and says what is wrong with a template before you save it. There are seven templates: `tracking_started`, `new_low`, `price_drop`, `below_price`, `rebound`, `flight_group` (an optional list heading) and `flight_row`. A message without its own template uses the compact wording.
 
 | You write | It means |
 | --- | --- |
@@ -145,7 +145,7 @@ Fareflare drops a pending notice if its status has changed, the flight is paused
 {"time_zone":"America/Chicago","hour_cycle":"h23","telegram_silent":true}
 ```
 
-`POST /v1/preferences/telegram-preview` accepts the same partial preference fields and returns `text`, `lines` (the same message as styled runs), `buttons` (label/URL pairs), `hints` (remarks on wording that leaves out the price or the flight; empty for the built-in styles), `silent` and the effective `time_zone`. Add `?message=` with `tracking_started`, `new_low` (the default), `below_price`, `rebound` or `flight_list` to choose what is rendered, and `?sample=` with `one_way` (the default), `round_trip`, `untimed` or `late` to choose the situation of the sample data. `telegram_templates` is replaced as a whole when supplied, so send every template you want to keep. The website displays button labels without opening the sample links. Browser mutations require the session's CSRF token. API keys use bearer authentication.
+`POST /v1/preferences/telegram-preview` accepts the same partial preference fields and returns `text`, `lines` (the same message as styled runs), `buttons` (label/URL pairs), `hints` (remarks on wording that leaves out the price or the flight; empty for the built-in styles), `silent` and the effective `time_zone`. Add `?message=` with `tracking_started`, `new_low` (the default), `price_drop`, `below_price`, `rebound` or `flight_list` to choose what is rendered, and `?sample=` with `one_way` (the default), `round_trip`, `untimed` or `late` to choose the situation of the sample data. `telegram_templates` is replaced as a whole when supplied, so send every template you want to keep. The website displays button labels without opening the sample links. Browser mutations require the session's CSRF token. API keys use bearer authentication.
 
 MCP exposes `get_preferences` and `set_preferences`. Pass the partial object through `settings`; the existing `muted` and `muted_routes` arguments remain supported.
 
