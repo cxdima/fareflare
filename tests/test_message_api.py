@@ -209,7 +209,11 @@ def test_alerts_record_what_they_are_compared_with(service, flight_url, clock):
         view = client.get("/v1/monitors/" + monitor["id"], headers=AUTH).json()
     by_amount = {item["observation"]["amount_minor"]: item for item in alerts}
     assert by_amount[50000]["reason"] == "tracking_started"
-    assert by_amount[50000]["previous"] == {"price_minor": None, "low_minor": None}
+    assert by_amount[50000]["previous"] == {
+        "price_minor": None,
+        "low_minor": None,
+        "high_minor": None,
+    }
     assert by_amount[45000]["previous"] == {"price_minor": 50000, "low_minor": 50000}
     # The low is the monitor's own low, not merely the previous reading.
     assert by_amount[44000]["previous"] == {"price_minor": 47000, "low_minor": 45000}

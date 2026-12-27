@@ -40,7 +40,7 @@ from fareflare.contracts import (
     SliceTimes,
     read_at,
 )
-from fareflare.domain import AlertPolicy, alert_baseline, evaluate
+from fareflare.domain import AlertPolicy, alert_baseline, evaluate, recent_high
 from fareflare.failures import describe_failure
 from fareflare.links import import_link
 from fareflare.outbox import DeliveryOutbox
@@ -1263,7 +1263,9 @@ class MonitoringService:
                     reason and destination_ready and not self.notifications_muted(data)
                 )
                 if reason and not queue_alert:
+                    # Nobody was told, so the next alert is still measured from before.
                     state["last_alert_minor"] = alert_baseline(rules, observation["amount_minor"])
+                    state["high_minor"] = recent_high(rules, observation["amount_minor"])
                 writes = [
                     monitor.update(
                         {
@@ -1291,6 +1293,9 @@ class MonitoringService:
                         "previous": {
                             "price_minor": rules.get("price_minor"),
                             "low_minor": rules.get("low_minor"),
+                            "high_minor": recent_high(rules, observation["amount_minor"])
+                            if rules
+                            else None,
                         },
                         "status": "pending",
                         "attempts": 0,

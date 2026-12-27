@@ -40,6 +40,7 @@ export const monitor = {
 const templateKeys = [
   'tracking_started',
   'new_low',
+  'price_drop',
   'below_price',
   'rebound',
   'flight_group',
@@ -90,6 +91,7 @@ export const templateCatalog = {
   templates: [
     { key: 'tracking_started', label: 'Tracking started', optional: false },
     { key: 'new_low', label: 'New low', optional: false },
+    { key: 'price_drop', label: 'Price dropped', optional: false },
     { key: 'below_price', label: 'Target reached', optional: false },
     { key: 'rebound', label: 'Price rebound', optional: false },
     { key: 'flight_group', label: 'Flight list heading', optional: true },
@@ -116,6 +118,7 @@ export const templateCatalog = {
       {
         tracking_started: `${style} started {route}`,
         new_low: `${style} low {route}`,
+        price_drop: `${style} drop {route}`,
         below_price: `${style} target {route}`,
         rebound: `${style} rebound {route}`,
         flight_group: style === 'compact' ? '🛫 {route}' : '',
@@ -127,6 +130,7 @@ export const templateCatalog = {
   previews: [
     { value: 'tracking_started', label: 'Tracking started' },
     { value: 'new_low', label: 'New low' },
+    { value: 'price_drop', label: 'Price dropped' },
     { value: 'below_price', label: 'Target reached' },
     { value: 'rebound', label: 'Price rebound' },
     { value: 'flight_list', label: 'Flight list' },

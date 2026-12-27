@@ -50,7 +50,7 @@ After connecting once through the website, the [Telegram bot](TELEGRAM.md) offer
 | Detailed | The same, plus `(low was $199, −$8 · −4%)`, the flight length, `United · Economy · Total for 1 adult` and `Price from 11/22/2026 8:13 PM UTC` | Three lines per flight |
 | Custom | Whatever your templates say | Whatever your templates say |
 
-The four alerts open the same way, so they can be told apart at a glance: `✈️ Now tracking`, `🔥 New low`, `🎯 Target reached` and `📈 Price rose`. When the price was higher than the old low just before, a new low says both: `(was $264, low was $199)`.
+The five alerts open the same way, so they can be told apart at a glance: `✈️ Now tracking`, `🔥 New low`, `📉 Price dropped`, `🎯 Target reached` and `📈 Price rose`. When the price was higher than the old low just before, a new low says both: `(was $264, low was $199)`.
 
 **Include in alerts** lists only the details the selected style shows: flight numbers and times for Compact, and also the fare name and the time of the price for Detailed. These switches change alerts. The flight list always shows flight numbers and times, because they are what tell two flights on one route apart. A custom message says what its wording says, plus the two notes below when they apply, so it offers no switches.
 

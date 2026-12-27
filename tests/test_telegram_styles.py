@@ -222,6 +222,16 @@ def test_a_new_low_compares_with_the_price_just_before_and_names_the_old_low(fli
     assert first((19900, 19900), DETAILED) == "🔥 New low · $191 (was $199, −$8 · −4%)"
 
 
+def test_a_big_drop_says_what_it_fell_from_and_the_low(flight_url):
+    event = alert(flight_url, "price_drop", amount=20000, previous=(25000, 19200))
+    event["previous"]["high_minor"] = 26400
+    first = [alert_message(event, p).text.split("\n")[0] for p in (COMPACT, DETAILED)]
+    assert first == [
+        "📉 Price dropped · $200 (was $264, low $192)",
+        "📉 Price dropped · $200 (was $264, −$64 · −24%)",
+    ]
+
+
 @pytest.mark.parametrize("prefs", [COMPACT, DETAILED])
 def test_a_target_set_above_the_price_compares_it_with_nothing(flight_url, prefs):
     event = alert(flight_url, "below_price", amount=24000, previous=(24000, 23000))

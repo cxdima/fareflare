@@ -164,7 +164,13 @@ export type TelegramSwitch =
   | 'telegram_show_observed_time'
   | 'telegram_show_fare';
 export type TemplateKey =
-  'tracking_started' | 'new_low' | 'below_price' | 'rebound' | 'flight_group' | 'flight_row';
+  | 'tracking_started'
+  | 'new_low'
+  | 'price_drop'
+  | 'below_price'
+  | 'rebound'
+  | 'flight_group'
+  | 'flight_row';
 export type PreviewKind = Exclude<TemplateKey, 'flight_group' | 'flight_row'> | 'flight_list';
 /** A situation the sample data can be in, so wording is seen where details come and go. */
 export type PreviewSample = 'one_way' | 'round_trip' | 'untimed' | 'late';

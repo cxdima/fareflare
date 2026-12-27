@@ -217,6 +217,8 @@ class PreviousView(BaseModel):
 
     price_minor: int | None = None
     low_minor: int | None = None
+    # The highest price since the last alert, which a big drop is measured from.
+    high_minor: int | None = None
 
 
 class AlertView(BaseModel):

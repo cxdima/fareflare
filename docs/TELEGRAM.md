@@ -82,8 +82,9 @@ stop any flight monitor. Reconnect through Account settings when needed.
 Open a flight and choose **Alert rules**:
 
 - **New observed lows:** notify on the first recorded price and subsequent lows
-  observed by this monitor. This does not establish the lowest fare on the market.
-- **Set minimum drop:** for new-low alerts, require the cumulative decrease from
+  observed by this monitor, and on a big drop: 7% or more below the highest price since
+  the last alert, also when the price has been lower before. This does not establish the lowest fare on the market.
+- **Set minimum drop:** for new-low and big-drop alerts, require the cumulative decrease from
   the last queued price alert, or from the first recorded price, to reach this amount. Enter `0` to remove that minimum.
 - **Set target price:** notify once when a recorded price is at or below your target,
   also when it already was when you set it. Another alert needs a price above the target

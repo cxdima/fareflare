@@ -5,6 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+# A fall of this much from the highest price since the last alert is worth telling, also
+# when the price has been lower before.
+BIG_DROP_PERCENT = 7
+
 
 @dataclass(frozen=True)
 class AlertPolicy:
@@ -32,6 +36,11 @@ def alert_baseline(state: dict, amount: int) -> int:
     return state.get("last_alert_minor", state.get("low_minor", amount))
 
 
+def recent_high(state: dict, amount: int) -> int:
+    """The highest price since the last alert, this one included."""
+    return max(state.get("high_minor", state.get("price_minor", amount)), amount)
+
+
 def _announced(state: dict, target: int) -> bool:
     """Whether an alert has said that the price is at or below this target, and the price
     has stayed there since."""
@@ -47,7 +56,7 @@ def evaluate(policy: AlertPolicy, state: dict, amount: int) -> tuple[dict, str |
 
     Small successive new lows accumulate against the last queued alert. A target alerts
     once when the price is at or below it, and again after a price above it or a change
-    of target. A durable outbox is responsible for delivery; a provider failure never
+    of target. Without a target, a big drop alerts even when it is no new low. A durable outbox is responsible for delivery; a provider failure never
     calls this rule.
     """
     if type(amount) is not int or amount <= 0:
@@ -55,6 +64,8 @@ def evaluate(policy: AlertPolicy, state: dict, amount: int) -> tuple[dict, str |
     low = state.get("low_minor")
     previous = state.get("price_minor")
     baseline = alert_baseline(state, amount)
+    high = recent_high(state, amount)
+    drop = high - amount
     target = policy.threshold_minor if policy.kind == "below_price" else None
     reached = target if target is not None and amount <= target else None
     reason = None
@@ -63,6 +74,13 @@ def evaluate(policy: AlertPolicy, state: dict, amount: int) -> tuple[dict, str |
             reason = "tracking_started"
         elif amount < low and baseline - amount >= policy.min_drop_minor:
             reason = "new_low"
+        elif (
+            previous is not None
+            and amount < previous
+            and drop * 100 >= high * BIG_DROP_PERCENT
+            and drop >= policy.min_drop_minor
+        ):
+            reason = "price_drop"
     elif reached is not None and not _announced(state, reached):
         reason = "below_price"
     updated = {
@@ -84,4 +102,5 @@ def evaluate(policy: AlertPolicy, state: dict, amount: int) -> tuple[dict, str |
     ):
         reason = "rebound"
         updated["rebounded"] = True
+    updated["high_minor"] = amount if reason else high
     return updated, reason

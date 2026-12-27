@@ -173,7 +173,11 @@ def test_two_tenants_share_collection_but_receive_distinct_signed_events(
             "previous",
         }
         # The first observation has nothing earlier to compare with.
-        assert event["data"]["previous"] == {"price_minor": None, "low_minor": None}
+        assert event["data"]["previous"] == {
+            "price_minor": None,
+            "low_minor": None,
+            "high_minor": None,
+        }
         assert headers["webhook-id"] == event["id"]
         identifiers.add(event["id"])
         delivery = service.list_deliveries(tenant)[0]

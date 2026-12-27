@@ -300,6 +300,27 @@ def test_an_alert_given_up_by_an_older_release_no_longer_blocks(
     assert statuses == ["suppressed"] * (waiting + 1) + ["sent"] * 2
 
 
+def test_a_big_drop_while_muted_is_measured_from_before(service, flight_url, clock):
+    monitor = service.create_monitor("alice", flight_url, "request-one")
+
+    def price(amount):
+        clock[0] += 900
+        observe(service, monitor, clock, amount=amount, run=str(clock[0]))
+        service.process_events()
+
+    price(19200)
+    price(26400)
+    service.set_preferences("alice", muted=True)
+    price(20000)
+    service.set_preferences("alice", muted=False)
+    price(20000)
+    assert len(service.list_deliveries("alice")) == 1
+    price(19900)
+    alert = service.list_deliveries("alice")[-1]
+    assert alert["reason"] == "price_drop"
+    assert alert["previous"] == {"price_minor": 20000, "low_minor": 19200, "high_minor": 26400}
+
+
 def test_an_alert_nobody_can_receive_is_not_retried(service, flight_url, clock):
     monitor = service.create_monitor("alice", flight_url, "request-one")
     observe(service, monitor, clock)

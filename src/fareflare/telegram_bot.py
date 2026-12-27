@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from fareflare.accounts import Accounts, AuthenticationFailed
 from fareflare.contracts import CURRENCIES, OLD_PRICE_SECONDS, read_at
-from fareflare.domain import AlertPolicy
+from fareflare.domain import BIG_DROP_PERCENT, AlertPolicy
 from fareflare.message_templates import Run, plain_text, telegram_html
 from fareflare.preferences import (
     ListOrder,
@@ -907,7 +907,7 @@ class TelegramBot:
         lines = [
             "Notify on: "
             + (
-                "a new observed low"
+                f"a new observed low, or a drop of {BIG_DROP_PERCENT}% or more"
                 if policy["kind"] == "new_low"
                 else "a price at or below "
                 + short_price(policy["threshold_minor"], currency, prefs.locale)

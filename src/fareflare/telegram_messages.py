@@ -69,6 +69,7 @@ _ALERT_WORDING = {
     "tracking_started": ("✈️", "Now tracking", "Tracking started"),
     # The same mark the flight list puts on a price that is the lowest recorded.
     "new_low": ("🔥", "New low", "New observed low"),
+    "price_drop": ("📉", "Price dropped", "Price dropped by a lot"),
     "below_price": ("🎯", "Target reached", "Price threshold reached"),
     "rebound": ("📈", "Price rose", "Price rose from its low"),
 }
@@ -365,7 +366,7 @@ def _comparison(delivery: dict, preferences: Preferences) -> dict[str, Value]:
     )
     previous = delivery.get("previous") or {}
     values: dict[str, Value] = {}
-    for name in ("price", "low"):
+    for name in ("price", "low", "high"):
         recorded = previous.get(name + "_minor")
         if type(recorded) is int and recorded > 0:
             values[f"previous_{name}"] = regional_price(recorded, currency, locale)
@@ -376,8 +377,16 @@ def _comparison(delivery: dict, preferences: Preferences) -> dict[str, Value]:
         # A new low is news against the old low, but the price can have been higher since.
         also = delivery["reason"] == "new_low" and old_low and old_low != was
         values["was"] = f"was {was}" + (f", low was {old_low}" if also else "")
-    # A target is crossed from the previous price; a low or rebound is measured from the low.
-    reference = previous.get("price_minor" if delivery["reason"] == "below_price" else "low_minor")
+    if delivery["reason"] == "price_drop" and "previous_high_short" in values:
+        low = previous.get("low_minor")
+        lower = type(low) is int and 0 < low < amount
+        values["was"] = f"was {values['previous_high_short']}" + (
+            f", low {old_low}" if lower else ""
+        )
+    # A target is crossed from the previous price and a big drop is from the recent high; a
+    # low or rebound is measured from the low.
+    measured_from = {"below_price": "price_minor", "price_drop": "high_minor"}
+    reference = previous.get(measured_from.get(delivery["reason"], "low_minor"))
     if type(reference) is not int or reference <= 0 or reference == amount:
         return values
     change = short_price(amount - reference, currency, locale, signed=True)
@@ -773,6 +782,7 @@ _SAMPLE_RETURN = ("2231", {"departs": "17:09", "arrives": "18:14", "duration_min
 _SAMPLE_ALERTS: dict[str, tuple[int, int | None, int | None]] = {
     "tracking_started": (19100, None, None),
     "new_low": (19100, 20400, 19900),
+    "price_drop": (20400, 21900, 19100),
     "below_price": (19100, 20400, 19900),
     "rebound": (21100, 19100, 19100),
 }
@@ -808,7 +818,7 @@ def _sample_delivery(reason: str, scenario: _Scenario, now: int) -> dict:
     return {
         "id": "example-alert",
         "reason": reason,
-        "previous": {"price_minor": price, "low_minor": low},
+        "previous": {"price_minor": price, "low_minor": low, "high_minor": price},
         "observation": {
             "amount_minor": amount,
             "currency": "USD",

@@ -66,6 +66,7 @@ export function reasonLabel(value: string): string {
       {
         tracking_started: 'Tracking started',
         new_low: 'New observed low',
+        price_drop: 'Price dropped',
         below_price: 'Below your target',
         rebound: 'Price increased',
       } as Record<string, string>

@@ -23,7 +23,7 @@ def test_price_rise_and_return_do_not_create_false_new_lows():
     for amount in [50000, 40000, 50000, 40000, 35000]:
         state, reason = evaluate(AlertPolicy(), state, amount)
         reasons.append(reason)
-    assert reasons == ["tracking_started", "new_low", None, None, "new_low"]
+    assert reasons == ["tracking_started", "new_low", None, "price_drop", "new_low"]
 
 
 def test_threshold_crossing_rearms_after_rebound():
@@ -53,6 +53,26 @@ def test_a_target_set_above_the_price_alerts_once(before):
     assert reasons == [None]
     _, reasons = run(AlertPolicy("below_price", 0, 22000), state, [21000, 21000])
     assert reasons == ["below_price", None]
+
+
+def test_a_big_drop_alerts_without_being_a_new_low():
+    state, reasons = run(AlertPolicy(), {}, [19200, 26400, 26000, 20000, 20000, 19900])
+    assert reasons == ["tracking_started", None, None, "price_drop", None, None]
+    # The next one is measured from the highest price since, however slowly it falls.
+    _, reasons = run(AlertPolicy(), state, [22000, 21500, 21000, 20460, 20400])
+    assert reasons == [None, None, None, "price_drop", None]
+
+
+def test_a_big_drop_respects_the_rule_a_person_chose():
+    prices = [19200, 26400, 20000]
+    assert run(AlertPolicy(min_drop_minor=7000), {}, prices)[1][-1] is None
+    assert run(AlertPolicy("below_price", 0, 15000), {}, prices)[1] == [None] * 3
+
+
+def test_state_from_an_older_release_starts_from_its_last_price():
+    old = {"price_minor": 20000, "low_minor": 19200, "last_alert_minor": 19200}
+    assert run(AlertPolicy(), old, [20000, 19300])[1] == [None, None]
+    assert run(AlertPolicy(), old, [26400, 20000])[1] == [None, "price_drop"]
 
 
 def test_a_target_announced_by_an_older_release_is_not_announced_again():

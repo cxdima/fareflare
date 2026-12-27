@@ -71,7 +71,8 @@ Alerts use `type: "flight.price_alert"`; `data` contains `monitor_id`, `reason`,
 `observation`, `itinerary`, and `previous`. `previous.price_minor` and
 `previous.low_minor` are the monitor's own last price and lowest price before this
 observation, or `null` for its first; an alert queued by an earlier release omits
-`previous`. Both are of prices with the observation's own `fare_note`. Prices retain
+`previous`. `previous.high_minor` is the highest price since the last alert, this one
+included, and `reason: "price_drop"` is a fall of 7% or more from it. All are of prices with the observation's own `fare_note`. Prices retain
 their currency, minor units, and timestamp. A monitor read from `GET /v1/monitors` carries
 the low of its latest price's kind as `low_minor`, and when it recorded the first price of
 that kind as `low_since`. Both are `null` until its first price is recorded.

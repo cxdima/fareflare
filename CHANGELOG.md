@@ -8,6 +8,10 @@ Notable changes to Fareflare. The format follows
 
 ### Added
 
+- **An alert for a big drop.** Without a target, a flight also alerts when its price falls 7%
+  or more below the highest since the last alert, even if it has been lower before:
+  `📉 Price dropped · $200 (was $264, low $192)`. The reason is `price_drop` in the API and
+  webhooks, and `previous.high_minor` has the price it fell from.
 - **An alarm for a worker that has stopped.** `<name>-stopped` goes off when the scheduled
   worker has not run for 15 of its runs. Nothing failed then, so no other alarm noticed.
 - **Prices from Skiplagged's search.** Nonstop one-way flights in US dollars are priced

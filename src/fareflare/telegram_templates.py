@@ -23,18 +23,25 @@ from fareflare.message_templates import (
 
 TelegramStyle = Literal["compact", "detailed", "custom"]
 BuiltInStyle = Literal["compact", "detailed"]
-AlertKey = Literal["tracking_started", "new_low", "below_price", "rebound"]
+AlertKey = Literal["tracking_started", "new_low", "price_drop", "below_price", "rebound"]
 TemplateKey = Literal[AlertKey, "flight_group", "flight_row"]
 
 # The style of a new account, and the wording used wherever an account's own is missing.
 DEFAULT_STYLE: BuiltInStyle = "compact"
-ALERT_KEYS: tuple[AlertKey, ...] = ("tracking_started", "new_low", "below_price", "rebound")
+ALERT_KEYS: tuple[AlertKey, ...] = (
+    "tracking_started",
+    "new_low",
+    "price_drop",
+    "below_price",
+    "rebound",
+)
 TEMPLATE_KEYS: tuple[TemplateKey, ...] = (*ALERT_KEYS, "flight_group", "flight_row")
 # A list needs no heading; every other message must say something.
 OPTIONAL_KEYS: frozenset[str] = frozenset({"flight_group"})
 LABELS: dict[str, str] = {
     "tracking_started": "Tracking started",
     "new_low": "New low",
+    "price_drop": "Price dropped",
     "below_price": "Target reached",
     "rebound": "Price rebound",
     "flight_group": "Flight list heading",
@@ -202,12 +209,14 @@ _DETAILED_TRIP = """
 # What each kind of alert compares its price with.
 _COMPACT_COMPARISON = {
     "tracking_started": "",
-    **dict.fromkeys(("new_low", "below_price"), "[ __({was})__]"),
+    **dict.fromkeys(("new_low", "price_drop", "below_price"), "[ __({was})__]"),
     "rebound": "[ __(low {previous_low_short})__]",
 }
 _DETAILED_COMPARISON = {
     "tracking_started": "",
-    **dict.fromkeys(("new_low", "below_price", "rebound"), "[ __({change_summary})__]"),
+    **dict.fromkeys(
+        ("new_low", "price_drop", "below_price", "rebound"), "[ __({change_summary})__]"
+    ),
 }
 
 PRESETS: dict[str, dict[str, str]] = {

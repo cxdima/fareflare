@@ -66,6 +66,7 @@ const clockTime = /^([01]\d|2[0-3]):[0-5]\d$/;
 const templateKeys: TemplateKey[] = [
   'tracking_started',
   'new_low',
+  'price_drop',
   'below_price',
   'rebound',
   'flight_group',
@@ -91,6 +92,7 @@ const listOrders: Record<ListOrder, { label: string; description: string }> = {
 const emptyTemplates = (): TemplateModel => ({
   tracking_started: '',
   new_low: '',
+  price_drop: '',
   below_price: '',
   rebound: '',
   flight_group: '',
