@@ -83,6 +83,11 @@ class Worker:
             **dict.fromkeys(BROWSER_COUNTS, 0),
         }
         event_ids, codes = [], Counter()
+
+        def time_left() -> bool:
+            """Whether one more message can be sent before the run has to end."""
+            return self.monotonic() - started < budget_seconds - 12
+
         # The status page judges each source by its own checks: one that answers must not
         # hide one that does not.
         counts["sources"] = {}
@@ -144,27 +149,25 @@ class Worker:
         counts["failure_codes"] = dict(codes)
         events = self.service.process_event_batch(limit=100, event_ids=tuple(event_ids))
         counts["events_processed"] = events.processed
-        for _ in range(100):
-            if self.monotonic() - started >= budget_seconds - 12:
-                break
-            if self.sink is None:
-                done = self.service.outbox.deliver(
-                    None, limit=1, force_suppress=True, delivery_ids=events.delivery_ids
-                )
-                counts["alerts_suppressed"] += done
-            else:
-                done = self.service.outbox.deliver(
-                    self.sink, limit=1, delivery_ids=events.delivery_ids
-                )
-                counts["alerts_sent"] += done
-            if not done:
+        # An alert that is sent lets the next one of its flight go, so look again until
+        # nothing is left. One that fails is due later and does not end the run.
+        delivered = "alerts_suppressed" if self.sink is None else "alerts_sent"
+        while time_left():
+            run = self.service.outbox.deliver(
+                self.sink,
+                force_suppress=self.sink is None,
+                delivery_ids=events.delivery_ids,
+                should_continue=time_left,
+            )
+            counts[delivered] += run.sent
+            if not run.handled:
                 break
         # Diagnostics are optional extras: price alerts above always go first.
         if self.sink is not None:
             counts["notices_sent"] = self.service.deliver_notices(
                 self.sink,
                 limit=10,
-                should_continue=lambda: self.monotonic() - started < budget_seconds - 12,
+                should_continue=time_left,
             )
         counts["runtime_ms"] = int((self.monotonic() - started) * 1000)
         return counts

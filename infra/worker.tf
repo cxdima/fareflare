@@ -220,6 +220,26 @@ resource "aws_cloudwatch_metric_alarm" "worker_errors" {
   }
 }
 
+# A worker that has stopped running fails nothing, so no other alarm notices it. This one
+# goes off after three periods of five missed runs each without a single one.
+resource "aws_cloudwatch_metric_alarm" "worker_stopped" {
+  count               = var.image_uri != "" && var.schedule_enabled ? 1 : 0
+  alarm_name          = "${var.name}-stopped"
+  alarm_actions       = local.alarm_actions
+  ok_actions          = local.alarm_actions
+  namespace           = "AWS/Lambda"
+  metric_name         = "Invocations"
+  statistic           = "Sum"
+  period              = var.worker_schedule_minutes * 300
+  evaluation_periods  = 3
+  threshold           = 1
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "breaching"
+  dimensions = {
+    FunctionName = aws_lambda_function.worker[0].function_name
+  }
+}
+
 output "repository_url" {
   value = aws_ecr_repository.worker.repository_url
 }

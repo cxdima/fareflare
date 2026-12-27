@@ -615,7 +615,7 @@ class TelegramConnections:
                 reply = self._connection_instructions()
         return self._cache_reply(claim, private_chat, reply, message_id, scope)
 
-    def send(self, delivery: dict) -> bool:
+    def send(self, delivery: dict) -> bool | None:
         tenant = delivery.get("tenant")
         if (
             delivery.get("webhook_id") is not None
@@ -626,12 +626,12 @@ class TelegramConnections:
         try:
             epoch = self.accounts.auth_epoch(tenant)
         except AuthenticationFailed:
-            return True
+            return None
         binding = self._binding(tenant, epoch)
         preferences = self.store.get("tenant:" + tenant)
         current_epoch = preferences.data.get("notification_epoch", 0) if preferences else 0
         if not binding or delivery.get("tenant_epoch", 0) != current_epoch:
-            return True  # Inbox history already exists; no stale alert is sent to a newly connected chat.
+            return None  # Inbox history already exists; no stale alert is sent to a newly connected chat.
         return TelegramSink(
             self._token,
             {tenant: binding.data["chat_id"]},

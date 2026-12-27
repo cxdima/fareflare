@@ -8,6 +8,8 @@ Notable changes to Fareflare. The format follows
 
 ### Added
 
+- **An alarm for a worker that has stopped.** `<name>-stopped` goes off when the scheduled
+  worker has not run for 15 of its runs. Nothing failed then, so no other alarm noticed.
 - **Prices from Skiplagged's search.** Nonstop one-way flights in US dollars are priced
   by the free search that [Skiplagged offers to programs](https://skiplagged.github.io/mcp/),
   every 6 minutes and without a browser. They keep getting prices while Google refuses
@@ -84,6 +86,23 @@ Notable changes to Fareflare. The format follows
 
 ### Fixed
 
+- **A Telegram outage no longer silences a flight.** After five failed tries, about 15
+  minutes, an alert was given up and held back every later one of its flight. Alerts are now
+  retried for as long as the flight is watched, and a newer one takes the place of one that
+  could not be sent. An alert nobody can receive, because the bot is blocked or no chat is
+  connected, is `suppressed` in the alert history instead of `sent`.
+- **One failing destination no longer delays everyone.** A failed or suppressed alert ended
+  the worker's deliveries for that run. The run now goes on, with Telegram before webhooks.
+- **Reactivating a suspended account brings its flights back.** Flights only it watched were
+  never checked again, and one it shared could hold up the alerts of every account.
+- **A target above today's price alerts.** It stayed silent until the price had first been
+  above it. A new or changed target now alerts once at the next price at or below it.
+- **A minimum drop counts from the first price.** A slide in steps smaller than the minimum
+  could go unnoticed when no alert had been queued before it.
+- **Clearer alerts.** A new low says what the price was just before, and the old low when
+  that was another: `(was $264, low was $199)`. Templates have it as `{was}`. A target met by
+  a price that may be Basic says `Target may be reached`.
+- **The price history opens with about four days** of six-minute checks instead of ten hours.
 - **Flights priced by Skiplagged no longer keep an old price.** Skiplagged gives one answer
   for a route and day again until nobody has asked for five minutes. Flights checked every
   5 minutes, or a minute apart on the same route and day, could therefore get one price for

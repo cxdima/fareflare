@@ -1,4 +1,6 @@
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from fareflare.domain import AlertPolicy, evaluate
 
@@ -31,6 +33,45 @@ def test_threshold_crossing_rearms_after_rebound():
         state, reason = evaluate(policy, state, amount)
         reasons.append(reason)
     assert reasons == [None, "below_price", None, None, "below_price"]
+
+
+def run(policy, state, amounts):
+    reasons = []
+    for amount in amounts:
+        state, reason = evaluate(policy, state, amount)
+        reasons.append(reason)
+    return state, reasons
+
+
+@pytest.mark.parametrize("before", [AlertPolicy(), AlertPolicy("below_price", 0, 20000)])
+def test_a_target_set_above_the_price_alerts_once(before):
+    state, _ = run(before, {}, [24000])
+    state, reasons = run(AlertPolicy("below_price", 0, 25000), state, [24000, 23500, 21000])
+    assert reasons == ["below_price", None, None]
+    # Saving the same target again is no change; another one is.
+    state, reasons = run(AlertPolicy("below_price", 0, 25000), state, [21000])
+    assert reasons == [None]
+    _, reasons = run(AlertPolicy("below_price", 0, 22000), state, [21000, 21000])
+    assert reasons == ["below_price", None]
+
+
+@given(
+    st.lists(st.integers(1, 1000), min_size=1, max_size=40),
+    st.integers(0, 300),
+    st.booleans(),
+)
+def test_no_slide_of_the_minimum_drop_goes_unnoticed(amounts, minimum, target_first):
+    state = {}
+    if target_first:
+        state, _ = run(AlertPolicy("below_price", 0, 1), state, amounts[:1])
+    baseline = amounts[0]
+    low = amounts[0]
+    for amount in amounts[1:] if target_first else amounts:
+        state, reason = evaluate(AlertPolicy(min_drop_minor=minimum), state, amount)
+        if reason:
+            baseline = amount
+        assert amount >= low or baseline - amount < max(minimum, 1)
+        low = min(low, amount)
 
 
 @pytest.mark.parametrize("amount", [0, -1, True, 1.5, "300"])

@@ -14,7 +14,7 @@ from fareflare.mailer import MemoryMailer
 from fareflare.portal import create_portal
 from fareflare.product_config import ProductConfig
 from fareflare.refusals import REASONS, RefusalLog
-from fareflare.service import MonitoringService
+from fareflare.service import COLLECTING, IDLE, MonitoringService
 from fareflare.store import Conflict, SQLiteStore
 
 ORIGIN = "https://app.example.com"
@@ -280,6 +280,7 @@ def test_suspending_stops_every_way_in_and_reactivating_restores_sign_in(env):
     admin, csrf, _ = ready_admin(env)
     client, user_csrf, tenant = traveller(env)
     token = client.post("/v1/api-keys", headers=user_csrf, json={"name": "cli"}).json()["api_key"]
+    watched = env.service.create_monitor(tenant, env.flight_url, "watched-flight")
     no_reason = admin.post(f"/v1/admin/users/{tenant}/suspend", headers=csrf, json={})
     assert no_reason.status_code == 422
     suspended = admin.post(
@@ -294,12 +295,17 @@ def test_suspending_stops_every_way_in_and_reactivating_restores_sign_in(env):
         "/auth/login", json={"username": "alice@example.com", "password": USER_PASSWORD}
     )
     assert refused.status_code == 401 and "suspended" in refused.json()["detail"]
+    flight = env.service.store.get("target:" + watched["target_id"])
+    env.service.store.commit([flight.update(flight.data, partition=IDLE)])
     detail = admin.get(f"/v1/admin/users/{tenant}").json()["account"]
     assert detail["status"] == "suspended" and detail["suspended_reason"] == "Card testing"
 
     assert (
         admin.post(f"/v1/admin/users/{tenant}/reactivate", headers=csrf, json={}).status_code == 200
     )
+    # Its flights are checked again too.
+    flight = env.service.store.get("target:" + watched["target_id"])
+    assert flight.partition == COLLECTING
     sign_in(env, "alice@example.com", USER_PASSWORD)
     actions = [entry["action"] for entry in admin.get("/v1/admin/audit").json()["items"]]
     assert actions == ["reactivate", "suspend"]

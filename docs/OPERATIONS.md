@@ -248,7 +248,8 @@ in `infra/api.tf`).
 Every alarm publishes to the `<name>-alarms` SNS topic. Set `alarm_email` in the
 production tfvars to receive them by email; AWS sends one confirmation message that
 must be accepted before notifications arrive. Without it, alarms still change state
-in CloudWatch but nobody is told. The collection-failure alarm is not routed there:
+in CloudWatch but nobody is told. `<name>-stopped` goes off when the scheduled worker
+has not run at all for 15 of its runs, 15 minutes by default. The collection-failure alarm is not routed there:
 Google's own error pages make some failures routine.
 
 ## Admin access
@@ -365,7 +366,8 @@ What its prices are:
   carries the note `may be Basic`. A flight can move between the two sources, so each
   monitor keeps one low for prices with the note and one for prices without it. A new-low
   alert announces the first price of either kind as `Now tracking`, never as a drop. Each
-  kind reaches a target price on its own.
+  kind reaches a target price on its own, and one with the note is announced as `Target
+  may be reached`.
 - **As a rule, read for the check.** Skiplagged keeps one answer for a route, a day and a
   number of travelers, whatever the airline. It gives that answer again to everyone who
   asks, until nobody has asked for five minutes. Measured on December 24, 2026: a search

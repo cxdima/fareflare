@@ -89,7 +89,7 @@ deduplicate `webhook-id`. The event body and ID remain stable across retries;
 the signature timestamp is refreshed. Acknowledge with 2xx after durable acceptance.
 
 `GET /v1/alerts` exposes status/attempt counts and the selected `webhook_id`.
-Five failed attempts produce a dead letter; `POST /v1/alerts/{id}/retry` redrives it.
+Five failed attempts at a webhook produce a dead letter; `POST /v1/alerts/{id}/retry` redrives it.
 `POST /v1/webhooks/{id}/disable` suppresses queued alerts from the old endpoint
 generation. A new challenge/verification can reactivate the same URL. Old dead
 letters still require redrive, which suppresses them and unblocks later alerts.
@@ -136,8 +136,10 @@ SQLite/DynamoDB, Telegram, HTTP, and MCP are adapters. Pure alert functions impl
 rule strategies; explicit state transitions make retries idempotent. The durable
 observation/event/outbox chain implements fan-out without in-memory callbacks.
 
-Only a monitor's queue head can be sent. Failure retries that head, and a dead letter
-blocks later alerts until its owner retries it. Other monitors continue. A crash
+Only a monitor's queue head can be sent. Failure retries that head. A webhook's dead
+letter blocks its later alerts until the owner retries it. A Telegram alert is retried
+at least every 15 minutes for as long as the flight is watched, and a newer alert takes
+its place; the older one is then `suppressed`. Other monitors continue. A crash
 between external acceptance and durable acknowledgment can produce a duplicate;
 messages carry a stable alert ID. Customer intent survives collection failures.
 A collector must finish inside its lease; late writes are rejected.

@@ -15,6 +15,7 @@ from fareflare.service import (
     Reading,
 )
 from fareflare.store import Conflict, Document, DynamoStore, SQLiteStore
+from fareflare.worker import Worker
 
 
 def observe(service, monitor, clock, amount=50000, run="first"):
@@ -232,23 +233,127 @@ def test_pause_suppresses_queued_alerts_and_resume_rebases_cursor(service, fligh
     assert service.list_deliveries("alice")[-1]["reason"] == "new_low"
 
 
-def test_retry_exhaustion_and_owner_scoped_redrive(service, flight_url, clock):
+def test_an_alert_is_retried_through_a_long_outage(service, flight_url, clock):
     monitor = service.create_monitor("alice", flight_url, "request-one")
     observe(service, monitor, clock)
     service.process_events()
     sink = Mock()
     sink.send.side_effect = RuntimeError("temporary outage")
-    for _ in range(5):
+    for _ in range(30):
         service.deliver_due(sink)
-        clock[0] += 4000
-    delivery = service.list_deliveries("alice")[0]
-    assert delivery["status"] == "dead_letter"
-    with pytest.raises(NotFound):
-        service.retry_delivery("bob", delivery["id"])
-    service.retry_delivery("alice", delivery["id"])
+        clock[0] += 900  # Never longer than this between two tries.
+    assert sink.send.call_count == 30
+    assert service.list_deliveries("alice")[0]["status"] == "pending"
     sink.send.side_effect = None
     sink.send.return_value = True
     assert service.deliver_due(sink) == 1
+
+
+def test_the_newest_alert_takes_the_place_of_one_that_could_not_be_sent(service, flight_url, clock):
+    monitor = service.create_monitor("alice", flight_url, "request-one")
+    failing, working = Mock(), Mock()
+    failing.send.return_value = False
+    working.send.return_value = True
+    for run, amount in enumerate((50000, 40000, 35000)):
+        observe(service, monitor, clock, amount=amount, run=str(run))
+        service.process_events()
+        service.deliver_due(failing)
+        clock[0] += 60
+    # The third inherited the wait of the ones it replaced: an outage is not asked faster.
+    assert [d["status"] for d in service.list_deliveries("alice")] == [
+        "suppressed",
+        "suppressed",
+        "pending",
+    ]
+    assert failing.send.call_count < 3
+    clock[0] += 900
+    assert service.deliver_due(working) == 1
+    assert working.send.call_args.args[0]["observation"]["amount_minor"] == 35000
+    clock[0] += 900
+    observe(service, monitor, clock, amount=30000, run="after")
+    service.process_events()
+    assert service.deliver_due(working) == 1
+
+
+def test_an_alert_given_up_by_an_older_release_no_longer_blocks(service, flight_url, clock):
+    monitor = service.create_monitor("alice", flight_url, "request-one")
+    observe(service, monitor, clock)
+    service.process_events()
+    stuck = service.store.get("delivery:" + service.list_deliveries("alice")[0]["id"])
+    given_up = {**stuck.data, "status": "dead_letter", "attempts": 5}
+    service.store.commit([stuck.update(given_up, partition="deliveries_done")])
+    with pytest.raises(NotFound):
+        service.retry_delivery("bob", stuck.data["id"])
+    clock[0] += 900
+    observe(service, monitor, clock, amount=40000, run="drop")
+    service.process_events()
+    sink = Mock()
+    sink.send.return_value = True
+    assert service.deliver_due(sink) == 1
+    assert sink.send.call_args.args[0]["attempts"] == 0
+
+
+def test_an_alert_nobody_can_receive_is_not_retried(service, flight_url, clock):
+    monitor = service.create_monitor("alice", flight_url, "request-one")
+    observe(service, monitor, clock)
+    service.process_events()
+    sink = Mock()
+    sink.send.return_value = None
+    assert service.deliver_due(sink) == 0
+    clock[0] += 4000
+    assert service.deliver_due(sink) == 0
+    assert sink.send.call_count == 1
+    assert service.list_deliveries("alice")[0]["status"] == "suppressed"
+
+
+def test_one_failing_account_does_not_delay_the_others(service, flight_url, clock):
+    for number in range(20):
+        monitor = service.create_monitor("broken", flight_url, f"request-{number:03}")
+    service.create_monitor("muted", flight_url, "request-muted")
+    service.create_monitor("alice", flight_url, "request-one")
+    observe(service, monitor, clock)
+    service.process_events()
+    service.set_preferences("muted", muted=True)
+    clock[0] += 1
+    received = []
+
+    def send(delivery):
+        received.append(delivery["tenant"])
+        return delivery["tenant"] == "alice"
+
+    sink = Mock()
+    sink.send.side_effect = send
+    result = Worker(service, Mock(), sink, monotonic=lambda: 0).tick()
+    assert result["alerts_sent"] == 1
+    assert received.count("alice") == 1 and "muted" not in received
+
+
+def test_a_reactivated_account_is_watched_again_and_holds_up_nobody(service, flight_url, clock):
+    def status(value):
+        account = service.store.get("account:acct_a") or Document("account:acct_a", "accounts", {})
+        data = {"id": "acct_a", "auth_epoch": 0, "status": value}
+        service.store.commit([account.update(data)])
+
+    status("active")
+    shared = service.create_monitor("acct_a", flight_url, "shared-flight")
+    paused = service.create_monitor("acct_a", flight_url, "paused-flight")
+    service.set_status("acct_a", paused["id"], "paused")
+    service.create_monitor("bob", flight_url, "request-bob")
+    status("suspended")
+    observe(service, shared, clock)
+    assert service.process_events() == 1
+    target = service.store.get("target:" + shared["target_id"])
+    service.store.commit([target.update(target.data, partition=IDLE)])
+    status("active")
+    service.resume_account("acct_a")
+    target = service.store.get("target:" + shared["target_id"])
+    assert (target.partition, target.due) == (COLLECTING, clock[0])
+    clock[0] += 900
+    observe(service, shared, clock, amount=40000, run="after")
+    assert service.process_events() == 1
+    assert not service.store.query("events_pending")
+    assert [d["monitor_id"] for d in service.list_deliveries("acct_a")] == [shared["id"]]
+    assert service.get_monitor("acct_a", paused["id"])["status"] == "paused"
 
 
 def test_collection_failure_keeps_intent_and_previous_price(service, flight_url, clock):
@@ -453,8 +558,9 @@ def test_delivery_order_survives_failure_and_multiple_workers(service, flight_ur
     sink.send.side_effect = send
     assert service.deliver_due(sink) == 0
     clock[0] += 61
-    assert sum(service.deliver_due(sink) for _ in range(3)) == 3
-    assert received == [50000, 40000, 35000]
+    # The first could not be sent, so the next one, which is newer, took its place.
+    assert sum(service.deliver_due(sink) for _ in range(3)) == 2
+    assert received == [40000, 35000]
 
 
 def test_pause_then_resume_suppresses_pre_pause_queue(service, flight_url, clock):

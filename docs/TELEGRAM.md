@@ -84,9 +84,11 @@ Open a flight and choose **Alert rules**:
 - **New observed lows:** notify on the first recorded price and subsequent lows
   observed by this monitor. This does not establish the lowest fare on the market.
 - **Set minimum drop:** for new-low alerts, require the cumulative decrease from
-  the last queued price alert to reach this amount. Enter `0` to remove that minimum.
-- **Set target price:** notify when a recorded price first reaches or crosses
-  below your threshold. Repeated readings below the target do not repeatedly alert.
+  the last queued price alert, or from the first recorded price, to reach this amount. Enter `0` to remove that minimum.
+- **Set target price:** notify once when a recorded price is at or below your target,
+  also when it already was when you set it. Another alert needs a price above the target
+  first, or a new target. When the price may be for a Basic ticket and your link leaves
+  Basic out, the alert says `Target may be reached`.
 - **Enable rebound alerts:** also notify when a price rises from its observed low.
   Another rebound alert requires a new observed low first.
 
@@ -112,7 +114,7 @@ does the same between 22:00 and 07:00 in your time zone: alerts still arrive at 
 without a sound. Choose a different window, and more display and route-muting
 options, in [Account settings](ACCOUNT_PREFERENCES.md#quiet-hours).
 
-Alerts open with what happened and the price (`🔥 New low · $191 (was $199)`),
+Alerts open with what happened and the price (`🔥 New low · $191 (was $204, low was $199)`),
 followed by the route, day, flight and its times. The detailed style adds the
 airline, flight length, fare and the time of the price in your saved time zone;
 without a saved zone, Telegram uses UTC. An alert that arrives ten minutes or more

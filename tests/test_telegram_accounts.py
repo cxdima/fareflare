@@ -187,11 +187,11 @@ def test_consumer_help_and_stop_preserve_dashboard_and_invalidate_old_alerts(tel
     assert store.get("tenant:" + tenant).data["notification_epoch"] == 2
     assert connections.handle_update(update("/stop", identifier=3))
     before = len(sent)
-    assert connections.send(delivery(tenant, epoch=1))
+    assert connections.send(delivery(tenant, epoch=1)) is None
     assert len(sent) == before
     bind(connections, tenant, chat=456, identifier=4)
     before = len(sent)
-    assert connections.send(delivery(tenant, epoch=1))
+    assert connections.send(delivery(tenant, epoch=1)) is None
     assert len(sent) == before
     assert connections.send(delivery(tenant, epoch=3))
     assert sent[-1]["chat_id"] == "456"
@@ -240,14 +240,14 @@ def test_signing_out_everywhere_fences_links_bindings_and_pending_delivery(teleg
     accounts.sign_out_everywhere(user["account"]["id"], PASSWORD)
     assert not connections.status(tenant)["connected"]
     before = len(sent)
-    assert connections.send(delivery(tenant))
+    assert connections.send(delivery(tenant)) is None
     assert len(sent) == before
     bind(connections, tenant, chat=456, identifier=2)
     assert connections.status(tenant)["connected"]
     assert store.get("tenant:" + tenant).data["notification_epoch"] == 2
     assert store.get("telegram-chat:123").data == {"connected": False}
     before = len(sent)
-    assert connections.send(delivery(tenant, epoch=1))
+    assert connections.send(delivery(tenant, epoch=1)) is None
     assert len(sent) == before
 
 
@@ -266,7 +266,7 @@ def test_account_deletion_stops_telegram_without_pre_delete_side_effects(telegra
     bind(connections, tenant)
     accounts.delete_account(tenant, PASSWORD)
     before = len(sent)
-    assert connections.send(delivery(tenant))
+    assert connections.send(delivery(tenant)) is None
     assert len(sent) == before
     assert not connections.send({**delivery(tenant), "tenant": "non_account"})
     assert not connections.send({**delivery(tenant), "webhook_id": "abc"})

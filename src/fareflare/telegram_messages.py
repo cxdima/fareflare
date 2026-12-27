@@ -72,6 +72,9 @@ _ALERT_WORDING = {
     "below_price": ("🎯", "Target reached", "Price threshold reached"),
     "rebound": ("📈", "Price rose", "Price rose from its low"),
 }
+# A target is about the kind of ticket the link asks for. A price that may be for another
+# kind has reached it only maybe.
+_NOTED_TARGET = ("🎯", "Target may be reached", "Price threshold may be reached")
 # Plain-language explanations; the codes themselves are shown only on request.
 _FAILURE_MEANING = {
     "unsupported_itinerary": "this itinerary is outside what Fareflare can check",
@@ -367,6 +370,11 @@ def _comparison(delivery: dict, preferences: Preferences) -> dict[str, Value]:
         if type(recorded) is int and recorded > 0:
             values[f"previous_{name}"] = regional_price(recorded, currency, locale)
             values[f"previous_{name}_short"] = short_price(recorded, currency, locale)
+    before, old_low = values.get("previous_price_short"), values.get("previous_low_short")
+    if was := before or old_low:
+        # A new low is news against the old low, but the price can have been higher since.
+        also = delivery["reason"] == "new_low" and old_low and old_low != was
+        values["was"] = f"was {was}" + (f", low was {old_low}" if also else "")
     # A target is crossed from the previous price; a low or rebound is measured from the low.
     reference = previous.get("price_minor" if delivery["reason"] == "below_price" else "low_minor")
     if type(reference) is not int or reference <= 0 or reference == amount:
@@ -380,7 +388,8 @@ def _comparison(delivery: dict, preferences: Preferences) -> dict[str, Value]:
     if delivery["reason"] == "rebound":
         values["change_summary"] = f"was at low {was}, {change}"
     else:
-        values["change_summary"] = f"was {was}, {change}" + (
+        since_low = delivery["reason"] == "new_low" and before and before != old_low
+        values["change_summary"] = f"{'low was' if since_low else 'was'} {was}, {change}" + (
             f" · {values['change_percent']}" if percent else ""
         )
     return values
@@ -393,7 +402,12 @@ def alert_values(
     observation = delivery["observation"]
     itinerary = delivery.get("itinerary", {})
     segments = itinerary.get("segments", [])
-    emoji, headline, reason = _ALERT_WORDING[delivery["reason"]]
+    noted = observation.get("fare_note") in FARE_NOTES
+    emoji, headline, reason = (
+        _NOTED_TARGET
+        if noted and delivery["reason"] == "below_price"
+        else _ALERT_WORDING[delivery["reason"]]
+    )
     flights = _shows(preferences, preferences.telegram_show_flight_numbers)
     times = (
         recorded_times(observation.get("schedule"), segments)
@@ -424,7 +438,7 @@ def alert_values(
             values["party_note"] = f"for {values['passengers']}"
     if _shows(preferences, preferences.telegram_show_fare) and observation.get("fare_name"):
         values["fare"] = single_line(observation["fare_name"])
-    if observation.get("fare_note") in FARE_NOTES:
+    if noted:
         values["fare_note"] = observation["fare_note"]
     values["details"] = " · ".join(
         part

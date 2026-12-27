@@ -86,7 +86,8 @@ bounded worker owns browser reuse and retry policy.
 
 Observation and event writes are atomic. The event processor evaluates each
 monitor in sequence and creates durable deliveries. Only a monitor's queue head
-can be sent; a failed head blocks its later alerts until retry or terminal handling.
+can be sent. A failed webhook head blocks its later alerts until retry or terminal
+handling; a failed Telegram head is retried until a newer alert replaces it.
 Other monitors continue. Stable event IDs support receiver deduplication because a
 crash after external acceptance can still produce a duplicate delivery.
 

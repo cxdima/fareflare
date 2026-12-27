@@ -26,40 +26,47 @@ class AlertPolicy:
             raise ValueError("A positive threshold is required")
 
 
+def alert_baseline(state: dict, amount: int) -> int:
+    """The price a minimum drop is measured from: the last one an alert was queued for,
+    or the first one recorded. For state that names neither, the low stands in."""
+    return state.get("last_alert_minor", state.get("low_minor", amount))
+
+
 def evaluate(policy: AlertPolicy, state: dict, amount: int) -> tuple[dict, str | None]:
     """Advance observed state; an alert baseline advances only on a queued event.
 
-    Small successive new lows accumulate against the last queued alert. A durable
-    outbox is responsible for delivery; a provider failure never calls this rule.
+    Small successive new lows accumulate against the last queued alert. A target alerts
+    once when the price is at or below it, and again after a price above it or a change
+    of target. A durable outbox is responsible for delivery; a provider failure never
+    calls this rule.
     """
     if type(amount) is not int or amount <= 0:
         raise ValueError("Price must be a positive integer in minor units")
     low = state.get("low_minor")
     previous = state.get("price_minor")
-    baseline = state.get("last_alert_minor", low)
+    baseline = alert_baseline(state, amount)
+    target = policy.threshold_minor if policy.kind == "below_price" else None
+    reached = target if target is not None and amount <= target else None
     reason = None
     if policy.kind == "new_low":
         if low is None:
             reason = "tracking_started"
-        elif amount < low and baseline is not None and baseline - amount >= policy.min_drop_minor:
+        elif amount < low and baseline - amount >= policy.min_drop_minor:
             reason = "new_low"
-    elif (
-        policy.threshold_minor is not None
-        and amount <= policy.threshold_minor
-        and (previous is None or previous > policy.threshold_minor)
-    ):
+    elif reached is not None and state.get("target_reached_minor") != reached:
         reason = "below_price"
     updated = {
         **state,
         "price_minor": amount,
         "low_minor": min(low, amount) if low is not None else amount,
+        "last_alert_minor": amount if reason else baseline,
+        "target_reached_minor": reached,
     }
     if low is None or amount < low:
         updated["rebounded"] = False
-    if reason:
-        updated["last_alert_minor"] = amount
-    elif (
-        policy.notify_rebounds
+    if (
+        reason is None
+        and policy.notify_rebounds
         and low is not None
         and previous == low
         and amount > low

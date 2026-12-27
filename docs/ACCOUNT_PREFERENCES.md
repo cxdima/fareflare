@@ -46,11 +46,11 @@ After connecting once through the website, the [Telegram bot](TELEGRAM.md) offer
 
 | Style | A new low | The flight list |
 | --- | --- | --- |
-| Compact (default) | `🔥 New low · $191 (was $199)` / `DEN → DFW · Mar 14 · UA 414` / `3:50 PM → 6:54 PM` | One line per flight under a shared route heading |
-| Detailed | The same, plus `(was $199, −$8 · −4%)`, the flight length, `United · Economy · Total for 1 adult` and `Price from 11/22/2026 8:13 PM UTC` | Three lines per flight |
+| Compact (default) | `🔥 New low · $191 (was $204, low was $199)` / `DEN → DFW · Mar 14 · UA 414` / `3:50 PM → 6:54 PM` | One line per flight under a shared route heading |
+| Detailed | The same, plus `(low was $199, −$8 · −4%)`, the flight length, `United · Economy · Total for 1 adult` and `Price from 11/22/2026 8:13 PM UTC` | Three lines per flight |
 | Custom | Whatever your templates say | Whatever your templates say |
 
-The four alerts open the same way, so they can be told apart at a glance: `✈️ Now tracking`, `🔥 New low`, `🎯 Target reached` and `📈 Price rose`.
+The four alerts open the same way, so they can be told apart at a glance: `✈️ Now tracking`, `🔥 New low`, `🎯 Target reached` and `📈 Price rose`. When the price was higher than the old low just before, a new low says both: `(was $264, low was $199)`.
 
 **Include in alerts** lists only the details the selected style shows: flight numbers and times for Compact, and also the fare name and the time of the price for Detailed. These switches change alerts. The flight list always shows flight numbers and times, because they are what tell two flights on one route apart. A custom message says what its wording says, plus the two notes below when they apply, so it offers no switches.
 
@@ -104,7 +104,7 @@ Choose **Custom**. The editor starts from the style you had selected and lists e
 A separator such as `·` left beside a detail that has no value is dropped, a line with nothing left to show is removed, and repeated blank lines collapse. Words are never dropped; put them in `[square brackets]` with the detail they describe. The compact new-low alert, for example, is this template:
 
 ```text
-{emoji} **{headline}** · **{price_short}**[ {party_note}][ · {fare_note}][ __(was {previous_low_short})__]
+{emoji} **{headline}** · **{price_short}**[ {party_note}][ · {fare_note}][ __({was})__]
 {route} · {dates_short} · {flights}
 {times}
 [↩ {return_times}]
@@ -115,7 +115,7 @@ Templates are text, not programs. There are no conditions, loops, calculations o
 
 **Alert details**
 
-- Price: `price_short`, `fare_note`, `previous_low_short`, `previous_price_short`, `change`, `change_percent`, `change_summary`, `price`, `previous_low`, `previous_price`
+- Price: `price_short`, `fare_note`, `was`, `previous_low_short`, `previous_price_short`, `change`, `change_percent`, `change_summary`, `price`, `previous_low`, `previous_price`
 - Alert: `emoji`, `headline`, `reason`
 - Trip: `route`, `dates_short`, `date_short`, `return_date_short`, `weekday`, `return_weekday`, `days_until`, `date`, `return_date`, `dates`, `origin`, `destination`
 - Flight: `flights`, `airline`, `stops`, `return_stops`, `cabin`, `passengers`

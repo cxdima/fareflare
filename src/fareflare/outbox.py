@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import logging
 import uuid
-from typing import TYPE_CHECKING
+from collections.abc import Callable
+from typing import TYPE_CHECKING, NamedTuple
 
 from fareflare.contracts import DeliverySink
 from fareflare.failures import describe_failure
@@ -14,32 +15,76 @@ if TYPE_CHECKING:
     from fareflare.service import MonitoringService
 
 log = logging.getLogger(__name__)
+# A failed alert is tried again after a minute, then after twice as long each time, up to
+# this.
+RETRY_SECONDS = 900
+# A webhook's receiver gets every event in order, so its queue stops at one it keeps
+# refusing until the owner retries it. Telegram is retried for as long as the flight is
+# watched, with the newest alert in place of the ones before it.
+WEBHOOK_ATTEMPTS = 5
+
+
+class DeliveryRun(NamedTuple):
+    """``handled`` counts the alerts that were tried or dropped, ``sent`` those delivered."""
+
+    handled: int
+    sent: int
 
 
 class DeliveryOutbox:
     def __init__(self, owner: MonitoringService):
         self.owner, self.store, self._now = owner, owner.store, owner._now
 
+    def replaceable(self, delivery: Document) -> bool:
+        """Whether a newer alert may take the place of this one: one for Telegram that
+        has failed and that no worker is sending now."""
+        data = delivery.data
+        if data.get("webhook_id") is not None:
+            return False
+        sending = data.get("lease_token") is not None and delivery.due > self._now()
+        return data["status"] == "dead_letter" or (
+            delivery.partition == "deliveries_pending" and data["attempts"] > 0 and not sending
+        )
+
+    def settle(self, delivery: Document, status: str) -> list[Document]:
+        """The writes that finish an alert: it is kept as history for a year."""
+        expires = self._now() + 365 * 86400
+        writes = [
+            delivery.update(
+                {**delivery.data, "status": status, "lease_token": None},
+                partition="deliveries_done",
+                expires_at=expires,
+            )
+        ]
+        index = self.store.get("delivery-index:" + delivery.data["id"])
+        if index:
+            writes.append(index.update(index.data, expires_at=expires))
+        return writes
+
     def _complete(self, current: Document, payload: dict, status: str) -> None:
         for _ in range(5):
             # Event fan-out can append a successor while the network send runs.
             # Retry persistence only; never send the external message again here.
-            payload = {
-                **current.data,
-                "status": status,
-                "attempts": payload["attempts"],
-                "lease_token": None,
-            }
-            terminal = status in ("sent", "suppressed")
-            writes = [
-                current.update(
-                    payload,
-                    partition="deliveries_pending" if status == "pending" else "deliveries_done",
-                    due=self._now() + min(30 * 2 ** payload["attempts"], 3600),
-                    expires_at=self._now() + 365 * 86400 if terminal else None,
+            attempts, now = payload["attempts"], self._now()
+            current_data = {**current.data, "attempts": attempts}
+            retry_at = now + min(30 * 2 ** min(attempts, 10), RETRY_SECONDS)
+            successor = (
+                self.store.get("delivery:" + current.data["successor"])
+                if current.data.get("successor")
+                else None
+            )
+            if successor and successor.partition != "deliveries_waiting":
+                successor = None
+            # A newer alert is waiting, so it takes over the retries of this one.
+            replaced = (
+                status == "pending"
+                and successor is not None
+                and current.data.get("webhook_id") is None
+            )
+            if replaced or status in ("sent", "suppressed"):
+                writes = self.settle(
+                    current.update(current_data), "suppressed" if replaced else status
                 )
-            ]
-            if terminal:
                 monitor = self.owner._monitor(payload["tenant"], payload["monitor_id"])
                 writes.append(
                     monitor.update(
@@ -51,17 +96,26 @@ class DeliveryOutbox:
                         }
                     )
                 )
-                index = self.store.get("delivery-index:" + payload["id"])
-                if index:
-                    writes.append(index.update(index.data, expires_at=self._now() + 365 * 86400))
-                if payload.get("successor"):
-                    successor = self.store.get("delivery:" + payload["successor"])
-                    if successor and successor.partition == "deliveries_waiting":
-                        writes.append(
-                            successor.update(
-                                successor.data, partition="deliveries_pending", due=self._now()
-                            )
+                if successor:
+                    writes.append(
+                        successor.update(
+                            {**successor.data, "attempts": attempts}
+                            if replaced
+                            else successor.data,
+                            partition="deliveries_pending",
+                            due=retry_at if replaced else now,
                         )
+                    )
+            else:
+                writes = [
+                    current.update(
+                        {**current_data, "status": status, "lease_token": None},
+                        partition="deliveries_pending"
+                        if status == "pending"
+                        else "deliveries_done",
+                        due=retry_at,
+                    )
+                ]
             try:
                 self.store.commit(writes)
                 return
@@ -91,7 +145,8 @@ class DeliveryOutbox:
         *,
         force_suppress: bool = False,
         delivery_ids: tuple[str, ...] = (),
-    ) -> int:
+        should_continue: Callable[[], bool] | None = None,
+    ) -> DeliveryRun:
         sent = 0
         candidates = {
             d.key: d for d in self.store.page("deliveries_pending", self._now(), limit=limit).items
@@ -101,8 +156,13 @@ class DeliveryOutbox:
             doc = self.store.get("delivery:" + identifier)
             if doc and doc.partition == "deliveries_pending" and doc.due <= self._now():
                 candidates[doc.key] = doc
-        examined = 0
-        for candidate in candidates.values():
+        examined = blocked = 0
+        # One slow webhook must not hold up everyone's Telegram messages.
+        for candidate in sorted(
+            candidates.values(), key=lambda d: d.data.get("webhook_id") is not None
+        ):
+            if should_continue is not None and not should_continue():
+                break
             delivery = self.store.get(candidate.key)
             if (
                 not delivery
@@ -123,6 +183,7 @@ class DeliveryOutbox:
                 if not retired and (
                     not previous or previous.data["status"] not in ("sent", "suppressed")
                 ):
+                    blocked += 1
                     continue  # A failed or leased head blocks this monitor, never another tenant.
             if (
                 force_suppress
@@ -153,11 +214,18 @@ class DeliveryOutbox:
             if not current or current.data.get("lease_token") != token:
                 continue
             attempts = current.data["attempts"] + 1
-            status = "sent" if ok else "dead_letter" if attempts >= 5 else "pending"
+            if ok is None:
+                status = "suppressed"
+            elif ok:
+                status = "sent"
+            elif delivery.data.get("webhook_id") is not None and attempts >= WEBHOOK_ATTEMPTS:
+                status = "dead_letter"
+            else:
+                status = "pending"
             payload = {**current.data, "attempts": attempts, "status": status, "lease_token": None}
             self._complete(current, payload, status)
             sent += int(bool(ok))
-        return sent
+        return DeliveryRun(examined - blocked, sent)
 
     def retry(self, tenant: str, delivery_id: str) -> dict:
         self.owner._tenant(tenant)

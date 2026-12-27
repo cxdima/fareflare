@@ -52,7 +52,7 @@ class TelegramSink:
         self._preferences = preferences or Preferences()
         self._public_url, self._clock = public_url, clock
 
-    def send(self, delivery: dict) -> bool:
+    def send(self, delivery: dict) -> bool | None:
         if delivery.get("webhook_id") is not None:
             return False
         chat = self._recipients.get(delivery["tenant"])
@@ -72,6 +72,9 @@ class TelegramSink:
                 response = client.post(
                     f"https://api.telegram.org/bot{self._token}/sendMessage", json=payload
                 )
-                return response.is_success and response.json().get("ok") is True
+                answer = response.json()
+                if response.status_code == 403 and answer.get("error_code") == 403:
+                    return None  # The person blocked the bot.
+                return response.is_success and answer.get("ok") is True
         except (httpx.HTTPError, ValueError):
             return False

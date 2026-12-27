@@ -107,7 +107,7 @@ test('actual account preferences persist and preview does not save or send', asy
   await expect(styleButton(page, 'Compact')).toHaveAttribute('aria-pressed', 'true');
   const preview = previewText(page);
   await expect(preview.locator('.bubble-line')).toHaveText([
-    '🔥 New low · 191 $ (was 199 $)',
+    '🔥 New low · 191 $ (was 204 $, low was 199 $)',
     new RegExp(`^DEN → DFW · ${day} · UA 414$`),
     '15:50 → 18:54',
   ]);
@@ -118,7 +118,7 @@ test('actual account preferences persist and preview does not save or send', asy
   // Each style offers only the details it shows.
   await expect(page.getByLabel('Fare name', { exact: true })).toHaveCount(0);
   await styleButton(page, 'Detailed').click();
-  await expect(preview).toContainText('191 $ (was 199 $, −8 $ · −4%)');
+  await expect(preview).toContainText('191 $ (low was 199 $, −8 $ · −4%)');
   await expect(preview).toContainText('United · Economy · Total for 1 adult');
   await expect(preview).toContainText('Price from');
   await page.getByLabel('Fare name', { exact: true }).uncheck();
@@ -138,7 +138,7 @@ test('actual account preferences persist and preview does not save or send', asy
   const sample = page.getByLabel('Sample', { exact: true });
   await sample.selectOption('round_trip');
   await expect(preview.locator('.bubble-line')).toHaveText([
-    '🔥 New low · 382 $ for 2 adults (was 398 $)',
+    '🔥 New low · 382 $ for 2 adults (was 408 $, low was 398 $)',
     new RegExp(`^DEN ⇄ DFW · ${day} – ${day}$`),
     '15:50 → 18:54',
     '↩ 17:09 → 18:14',
@@ -540,7 +540,7 @@ test('personal settings remain accessible and usable on desktop and mobile', asy
       if (section === 'Display') {
         await expect(page.getByLabel('Time zone', { exact: true })).toHaveValue('America/Chicago');
       } else if (section === 'Notifications') {
-        await expect(previewText(page)).toContainText('New low · $191 (was $199)');
+        await expect(previewText(page)).toContainText('New low · $191 (was $204, low was $199)');
         // On a narrow screen the preview sits directly under the style it illustrates.
         const [style, preview, switches] = await Promise.all(
           ['.style-field', '.telegram-preview', '.telegram-settings'].map(async (selector) => {

@@ -90,7 +90,7 @@ def test_preview_renders_each_message_with_unsaved_templates(service, store):
         compact = client.post(url, json={}, headers=AUTH).json()
         assert compact["message"] == "new_low"
         assert compact["text"].split("\n") == [
-            "🔥 New low · $191 (was $199)",
+            "🔥 New low · $191 (was $204, low was $199)",
             # The sample trip leaves sixteen weeks after the preview is made.
             "DEN → DFW · Feb 22 · UA 414",
             "3:50 PM → 6:54 PM",
@@ -103,7 +103,13 @@ def test_preview_renders_each_message_with_unsaved_templates(service, store):
             {"text": " · ", "bold": False, "italic": False, "code": False, "link": False},
             {"text": "$191", "bold": True, "italic": False, "code": False, "link": False},
             {"text": " ", "bold": False, "italic": False, "code": False, "link": False},
-            {"text": "(was $199)", "bold": False, "italic": True, "code": False, "link": False},
+            {
+                "text": "(was $204, low was $199)",
+                "bold": False,
+                "italic": True,
+                "code": False,
+                "link": False,
+            },
         ]
         assert (
             "\n".join("".join(run["text"] for run in line) for line in compact["lines"])
@@ -112,7 +118,7 @@ def test_preview_renders_each_message_with_unsaved_templates(service, store):
         assert [button["text"] for button in compact["buttons"]] == ["View flight"]
 
         detailed = client.post(url, json={"telegram_style": "detailed"}, headers=AUTH).json()
-        assert detailed["text"].split("\n")[0] == "🔥 New low · $191 (was $199, −$8 · −4%)"
+        assert detailed["text"].split("\n")[0] == "🔥 New low · $191 (low was $199, −$8 · −4%)"
         assert detailed["text"].split("\n")[3] == "United · Economy · Total for 1 adult"
 
         rebound = client.post(url + "?message=rebound", json={}, headers=AUTH).json()
@@ -130,7 +136,7 @@ def test_preview_renders_each_message_with_unsaved_templates(service, store):
         both_ways = client.post(url + "?sample=round_trip", json={}, headers=AUTH).json()
         assert both_ways["sample"] == "round_trip"
         assert both_ways["text"].split("\n") == [
-            "🔥 New low · $382 for 2 adults (was $398)",
+            "🔥 New low · $382 for 2 adults (was $408, low was $398)",
             "DEN ⇄ DFW · Feb 22 – Mar 1 · UA 414, UA 2231",
             "3:50 PM → 6:54 PM",
             "↩ 5:09 PM → 6:14 PM",
@@ -277,11 +283,11 @@ def test_bot_flight_list_marks_the_low_and_style_menu_previews_the_choice(
 
     styles = _press(native_bot, _call(native_bot, "/settings"), "Message style")
     assert "✓ Compact" in _labels(styles)
-    assert "🔥 New low · $191 (was $199)" in styles.text
-    assert "🔥 <b>New low</b> · <b>$191</b> <i>(was $199)</i>" in styles.html
+    assert "🔥 New low · $191 (was $204, low was $199)" in styles.text
+    assert "🔥 <b>New low</b> · <b>$191</b> <i>(was $204, low was $199)</i>" in styles.html
     detailed = _press(native_bot, styles, "Detailed")
     assert "Detailed: an example with sample data." in detailed.text
-    assert "🔥 New low · $191 (was $199, −$8 · −4%)" in detailed.text
+    assert "🔥 New low · $191 (low was $199, −$8 · −4%)" in detailed.text
     compact = _press(native_bot, detailed, "Compact")
 
     listing = _call(native_bot, "/flights")

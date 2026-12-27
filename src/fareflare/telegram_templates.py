@@ -108,6 +108,9 @@ _ALERT = (
         "Price",
         Placeholder("price_short", "The recorded price with a currency symbol", "$246"),
         _FARE_NOTE,
+        Placeholder(
+            "was", "The price before this one, and the old low if that was another", "was $254"
+        ),
         Placeholder("previous_low_short", "The low before this price", "$254"),
         Placeholder("previous_price_short", "The price recorded before this one", "$259"),
         Placeholder("change", "Difference from the price being compared", "−$8"),
@@ -199,8 +202,7 @@ _DETAILED_TRIP = """
 # What each kind of alert compares its price with.
 _COMPACT_COMPARISON = {
     "tracking_started": "",
-    "new_low": "[ __(was {previous_low_short})__]",
-    "below_price": "[ __(was {previous_price_short})__]",
+    **dict.fromkeys(("new_low", "below_price"), "[ __({was})__]"),
     "rebound": "[ __(low {previous_low_short})__]",
 }
 _DETAILED_COMPARISON = {

@@ -175,9 +175,13 @@ class ProbeProvider(PriceProvider, Protocol):
 
 
 class DeliverySink(Protocol):
-    """send must finish within the 60-second delivery lease; use bounded I/O."""
+    """send must finish within the 60-second delivery lease; use bounded I/O.
 
-    def send(self, delivery: dict) -> bool: ...
+    ``False`` asks for another try. ``None`` means nobody can receive the alert, so
+    trying again would not change that; it stays in the account's alert history.
+    """
+
+    def send(self, delivery: dict) -> bool | None: ...
 
 
 class CollectionFailure(ValueError):

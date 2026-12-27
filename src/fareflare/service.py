@@ -40,7 +40,7 @@ from fareflare.contracts import (
     SliceTimes,
     read_at,
 )
-from fareflare.domain import AlertPolicy, evaluate
+from fareflare.domain import AlertPolicy, alert_baseline, evaluate
 from fareflare.failures import describe_failure
 from fareflare.links import import_link
 from fareflare.outbox import DeliveryOutbox
@@ -525,6 +525,32 @@ class MonitoringService:
         writes.append(monitor.update(data))
         self.store.commit(writes)
         return self.get_monitor(tenant, monitor_id)
+
+    def resume_account(self, tenant: str) -> None:
+        """Watch again for an account that was suspended and is active again.
+
+        Its monitors saw none of the prices recorded meanwhile, and a flight nobody else
+        watched left the queue of checks. Each goes on from its flight's latest price.
+        """
+        for listed in self.store.query("monitors:" + tenant):
+            for _ in range(5):
+                monitor = self.store.get(listed.key)
+                if monitor is None or monitor.data["status"] not in WATCHING:
+                    break
+                target = self.store.get("target:" + monitor.data["target_id"])
+                assert target is not None
+                writes = [
+                    monitor.update({**monitor.data, "last_sequence": target.data["sequence"]})
+                ]
+                if target.partition == IDLE:
+                    writes.append(target.update(target.data, partition=COLLECTING, due=self._now()))
+                try:
+                    self.store.commit(writes)
+                    break
+                except Conflict:
+                    continue
+            else:
+                raise Conflict("A flight changed while its account was reactivated; try again")
 
     def history(self, tenant: str, monitor_id: str, limit: int = 100) -> list[dict]:
         monitor = self._monitor(tenant, monitor_id)
@@ -1231,10 +1257,7 @@ class MonitoringService:
                     reason and destination_ready and not self.notifications_muted(data)
                 )
                 if reason and not queue_alert:
-                    if "last_alert_minor" in rules:
-                        state["last_alert_minor"] = rules["last_alert_minor"]
-                    else:
-                        state.pop("last_alert_minor", None)
+                    state["last_alert_minor"] = alert_baseline(rules, observation["amount_minor"])
                 writes = [
                     monitor.update(
                         {
@@ -1277,13 +1300,7 @@ class MonitoringService:
                             webhook_generation=endpoint.data["generation"],
                         )
                         writes.append(endpoint.update(endpoint.data))
-                    writes[0] = writes[0].update(
-                        {
-                            **writes[0].data,
-                            "delivery_tail": delivery_id,
-                            "delivery_tail_sequence": sequence,
-                        }
-                    )
+                    due, settled = observation["observed_at"], {}
                     predecessor = (
                         self.store.get("delivery:" + data["delivery_tail"])
                         if data.get("delivery_tail")
@@ -1293,6 +1310,13 @@ class MonitoringService:
                         "sent",
                         "suppressed",
                     )
+                    if waiting and predecessor and self.outbox.replaceable(predecessor):
+                        # Telegram is not answering. One alert keeps trying: the newest.
+                        waiting = False
+                        writes.extend(self.outbox.settle(predecessor, "suppressed"))
+                        settled = {"delivery_sequence": predecessor.data["sequence"]}
+                        if predecessor.data["status"] == "pending":
+                            payload["attempts"], due = predecessor.data["attempts"], predecessor.due
                     if waiting and predecessor:
                         writes.append(
                             predecessor.update({**predecessor.data, "successor": delivery_id})
@@ -1303,7 +1327,7 @@ class MonitoringService:
                                 "delivery:" + delivery_id,
                                 "deliveries_waiting" if waiting else "deliveries_pending",
                                 payload,
-                                due=observation["observed_at"],
+                                due=due,
                             ),
                             Document(
                                 "delivery-index:" + delivery_id,
@@ -1312,6 +1336,14 @@ class MonitoringService:
                                 due=observation["observed_at"],
                             ),
                         ]
+                    )
+                    writes[0] = writes[0].update(
+                        {
+                            **writes[0].data,
+                            **settled,
+                            "delivery_tail": delivery_id,
+                            "delivery_tail_sequence": sequence,
+                        }
                     )
                 try:
                     self.store.commit(writes)
@@ -1339,7 +1371,7 @@ class MonitoringService:
         return self.outbox.list(tenant)
 
     def deliver_due(self, sink: DeliverySink, limit: int = 100) -> int:
-        return self.outbox.deliver(sink, limit)
+        return self.outbox.deliver(sink, limit).sent
 
     def retry_delivery(self, tenant: str, delivery_id: str) -> dict:
         return self.outbox.retry(tenant, delivery_id)

@@ -18,6 +18,9 @@ import { DialogComponent } from './shared/dialog.component';
 import { fareLabel, flightNumbers, readEarlier, routeName } from './shared/presentation';
 import { historyCsv, priceHistory, type HistoryRange } from './price-history';
 
+/** The most the API gives at once: about four days of checks every six minutes. */
+const PAGE = 1000;
+
 @Component({
   selector: 'ff-price-history',
   standalone: true,
@@ -91,7 +94,7 @@ export class PriceHistoryComponent implements OnInit, OnDestroy {
   async load(next?: string): Promise<void> {
     await this.action.run(async () => {
       const page = await this.api.request<Page<Observation>>(
-        `/v1/monitors/${this.monitor().id}/history${next ? '?cursor=' + encodeURIComponent(next) : ''}`,
+        `/v1/monitors/${this.monitor().id}/history?limit=${PAGE}${next ? '&cursor=' + encodeURIComponent(next) : ''}`,
         { signal: this.controller.signal },
       );
       const merged = next ? [...this.items(), ...page.items] : page.items;

@@ -143,10 +143,13 @@ def test_every_preset_is_valid_for_its_own_vocabulary():
 def test_a_compact_alert_says_what_happened_the_price_and_the_flight(flight_url):
     message = alert_message(alert(flight_url), Preferences())
     assert message.text.split("\n") == [
-        "🔥 New low · $246 (was $254)",
+        "🔥 New low · $246 (was $259, low was $254)",
         "DEN → DFW · Mar 14 · UA 414",
     ]
-    assert message.html.split("\n")[0] == "🔥 <b>New low</b> · <b>$246</b> <i>(was $254)</i>"
+    assert (
+        message.html.split("\n")[0]
+        == "🔥 <b>New low</b> · <b>$246</b> <i>(was $259, low was $254)</i>"
+    )
     assert Markup(message.html).tags == ["b", "b", "i"]
     # Times join the alert once a check has recorded them.
     timed = alert(flight_url, schedule=[{"departs": "15:35", "arrives": "18:39"}])
@@ -159,7 +162,7 @@ def test_a_detailed_alert_adds_the_airline_fare_and_time_of_the_check(flight_url
     )
     message = alert_message(timed, DETAILED)
     assert message.text.split("\n") == [
-        "🔥 New low · $246 (was $254, −$8 · −3%)",
+        "🔥 New low · $246 (low was $254, −$8 · −3%)",
         "DEN → DFW · Mar 14 · UA 414",
         "3:35 PM → 6:39 PM · 2 hr 4 min",
         "United · Economy · Total for 1 adult",
@@ -177,7 +180,7 @@ def test_a_detailed_alert_adds_the_airline_fare_and_time_of_the_check(flight_url
 def test_an_alert_says_when_its_price_may_be_for_a_basic_fare(flight_url, style):
     noted = alert(flight_url, fare_name=None, fare_note=MAY_BE_BASIC)
     text = alert_message(noted, Preferences(telegram_style=style)).text
-    assert text.startswith("🔥 New low · $246 · may be Basic (was $254")
+    assert text.startswith("🔥 New low · $246 · may be Basic (")
     # A note is one Fareflare knows; nothing else is ever repeated.
     noted["observation"]["fare_note"] = "<b>FREE</b>"
     assert "FREE" not in alert_message(noted, Preferences(telegram_style=style)).text
@@ -206,6 +209,24 @@ def test_wording_for_each_kind_of_alert(flight_url):
     rebound = alert(flight_url, "rebound", amount=26600, previous=(24600, 24600))
     assert first(rebound) == "📈 Price rose · $266 (low $246)"
     assert first(rebound, DETAILED) == "📈 Price rose · $266 (was at low $246, +$20)"
+
+
+def test_a_new_low_compares_with_the_price_just_before_and_names_the_old_low(flight_url):
+    def first(previous, prefs=COMPACT):
+        event = alert(flight_url, amount=19100, previous=previous)
+        return alert_message(event, prefs).text.split("\n")[0]
+
+    assert first((26400, 19900)) == "🔥 New low · $191 (was $264, low was $199)"
+    assert first((26400, 19900), DETAILED) == "🔥 New low · $191 (low was $199, −$8 · −4%)"
+    assert first((19900, 19900)) == "🔥 New low · $191 (was $199)"
+    assert first((19900, 19900), DETAILED) == "🔥 New low · $191 (was $199, −$8 · −4%)"
+
+
+@pytest.mark.parametrize("prefs", [COMPACT, DETAILED])
+def test_a_target_is_only_maybe_reached_by_a_price_that_may_be_basic(flight_url, prefs):
+    noted = alert(flight_url, "below_price", fare_note=MAY_BE_BASIC)
+    text = alert_message(noted, prefs).text
+    assert text.startswith("🎯 Target may be reached · $246 · may be Basic (was $259")
 
 
 def test_an_alert_queued_before_comparisons_existed_simply_omits_them(flight_url):
@@ -255,13 +276,13 @@ def test_switches_tune_built_in_styles_but_a_custom_template_states_its_own_cont
     }
     timed = alert(flight_url, schedule=[{"departs": "15:35", "arrives": "18:39"}])
     assert alert_message(timed, Preferences(**hidden)).text.split("\n") == [
-        "🔥 New low · $246 (was $254)",
+        "🔥 New low · $246 (was $259, low was $254)",
         "DEN → DFW · Mar 14",
     ]
     assert alert_message(timed, Preferences(telegram_style="detailed", **hidden)).text.split(
         "\n"
     ) == [
-        "🔥 New low · $246 (was $254, −$8 · −3%)",
+        "🔥 New low · $246 (low was $254, −$8 · −3%)",
         "DEN → DFW · Mar 14",
         "United · Total for 1 adult",
     ]
@@ -748,7 +769,7 @@ def sample(kind, name="one_way", prefs=COMPACT):
 def test_the_sample_trip_is_always_ahead_and_carries_its_own_link():
     # Sixteen weeks after the preview is made: never in the past, never in need of a year.
     assert sample("new_low").text.split("\n") == [
-        "🔥 New low · $191 (was $199)",
+        "🔥 New low · $191 (was $204, low was $199)",
         "DEN → DFW · Feb 26 · UA 414",
         "3:50 PM → 6:54 PM",
     ]
@@ -765,17 +786,17 @@ def test_the_sample_trip_is_always_ahead_and_carries_its_own_link():
 
 def test_samples_show_wording_where_details_are_added_or_missing():
     assert sample("new_low", "round_trip").text.split("\n") == [
-        "🔥 New low · $382 for 2 adults (was $398)",
+        "🔥 New low · $382 for 2 adults (was $408, low was $398)",
         "DEN ⇄ DFW · Feb 26 – Mar 5 · UA 414, UA 2231",
         "3:50 PM → 6:54 PM",
         "↩ 5:09 PM → 6:14 PM",
     ]
     assert sample("new_low", "untimed").text.split("\n") == [
-        "🔥 New low · $191 (was $199)",
+        "🔥 New low · $191 (was $204, low was $199)",
         "DEN → DFW · Feb 26 · UA 414",
     ]
     assert sample("new_low", "noted").text.split("\n")[0] == (
-        "🔥 New low · $191 · may be Basic (was $199)"
+        "🔥 New low · $191 · may be Basic (was $204, low was $199)"
     )
     # Only an alert about an older price says when that was read.
     assert "Price from" not in sample("new_low").text
@@ -949,6 +970,6 @@ def test_an_oversized_rendering_falls_back_to_the_default_wording(flight_url):
     # parameter has no known meaning, so it stays in the link it is checked at.
     event["itinerary"]["url"] += "&futureFareOption=" + "x" * 600
     message = alert_message(event, prefs)
-    assert message.text.startswith("🔥 New low · $246 (was $254)")
+    assert message.text.startswith("🔥 New low · $246 (was $259, low was $254)")
     assert len(message.html) < 4096
     message.payload()

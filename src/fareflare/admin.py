@@ -487,6 +487,7 @@ class Admin:
             self.accounts.suspend(tenant, reason.strip())
         elif action == "reactivate":
             self.accounts.reactivate(tenant)
+            self.service.resume_account(tenant)
         elif action == "sign-out":
             self.accounts.revoke_access(tenant)
         elif action == "reset-two-factor":

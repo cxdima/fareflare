@@ -248,7 +248,16 @@ def test_telegram_uses_server_destination_and_handles_failure():
         {"alice": "111"},
         httpx.MockTransport(lambda request: httpx.Response(429, json={"ok": False})),
     )
-    assert not failure.send(delivery)
+    assert failure.send(delivery) is False
+    # Someone who blocked the bot cannot be reached by trying again.
+    blocked = TelegramSink(
+        "123:" + "a" * 25,
+        {"alice": "111"},
+        httpx.MockTransport(
+            lambda request: httpx.Response(403, json={"ok": False, "error_code": 403})
+        ),
+    )
+    assert blocked.send(delivery) is None
 
 
 def test_queue_head_promotion_is_atomic_with_concurrent_event_append(service, clock, flight_url):

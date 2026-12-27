@@ -297,7 +297,7 @@ class RoutedSink:
     def __init__(self, registry: WebhookRegistry, default: DeliverySink | None = None):
         self.webhook, self.default = WebhookSink(registry), default
 
-    def send(self, delivery: dict) -> bool:
+    def send(self, delivery: dict) -> bool | None:
         if delivery.get("webhook_id") is not None:
             return self.webhook.send(delivery)
         return self.default.send(delivery) if self.default else False
