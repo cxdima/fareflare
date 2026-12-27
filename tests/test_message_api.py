@@ -214,9 +214,17 @@ def test_alerts_record_what_they_are_compared_with(service, flight_url, clock):
         "low_minor": None,
         "high_minor": None,
     }
-    assert by_amount[45000]["previous"] == {"price_minor": 50000, "low_minor": 50000}
+    assert by_amount[45000]["previous"] == {
+        "price_minor": 50000,
+        "low_minor": 50000,
+        "high_minor": 50000,
+    }
     # The low is the monitor's own low, not merely the previous reading.
-    assert by_amount[44000]["previous"] == {"price_minor": 47000, "low_minor": 45000}
+    assert by_amount[44000]["previous"] == {
+        "price_minor": 47000,
+        "low_minor": 45000,
+        "high_minor": 47000,
+    }
     assert view["collection_failures"] == 0 and "rule_state" not in view
 
 
