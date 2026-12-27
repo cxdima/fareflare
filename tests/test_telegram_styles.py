@@ -223,6 +223,12 @@ def test_a_new_low_compares_with_the_price_just_before_and_names_the_old_low(fli
 
 
 @pytest.mark.parametrize("prefs", [COMPACT, DETAILED])
+def test_a_target_set_above_the_price_compares_it_with_nothing(flight_url, prefs):
+    event = alert(flight_url, "below_price", amount=24000, previous=(24000, 23000))
+    assert alert_message(event, prefs).text.split("\n")[0] == "🎯 Target reached · $240"
+
+
+@pytest.mark.parametrize("prefs", [COMPACT, DETAILED])
 def test_a_target_is_only_maybe_reached_by_a_price_that_may_be_basic(flight_url, prefs):
     noted = alert(flight_url, "below_price", fare_note=MAY_BE_BASIC)
     text = alert_message(noted, prefs).text

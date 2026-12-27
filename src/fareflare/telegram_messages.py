@@ -371,7 +371,8 @@ def _comparison(delivery: dict, preferences: Preferences) -> dict[str, Value]:
             values[f"previous_{name}"] = regional_price(recorded, currency, locale)
             values[f"previous_{name}_short"] = short_price(recorded, currency, locale)
     before, old_low = values.get("previous_price_short"), values.get("previous_low_short")
-    if was := before or old_low:
+    unchanged = previous.get("price_minor") == amount
+    if (was := before or old_low) and not unchanged:
         # A new low is news against the old low, but the price can have been higher since.
         also = delivery["reason"] == "new_low" and old_low and old_low != was
         values["was"] = f"was {was}" + (f", low was {old_low}" if also else "")

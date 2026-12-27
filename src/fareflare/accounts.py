@@ -1332,7 +1332,8 @@ class Accounts:
             data.pop("suspended_reason", None)
             return data
 
-        self._change(tenant, change, statuses=("suspended",))
+        # Also for an account that is active: what follows this can fail and be repeated.
+        self._change(tenant, change)
 
     def reset_two_factor(self, tenant: str) -> None:
         """Turn off two-step sign-in for someone who lost their authenticator and codes."""

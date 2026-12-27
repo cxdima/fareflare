@@ -142,7 +142,7 @@ export const templateCatalog = {
 export const messagePreview = {
   message: 'new_low',
   sample: 'one_way',
-  text: '🔥 New low · $191 (was $199)\nDEN → DFW · Mar 14 · UA 414\n3:50 PM → 6:54 PM',
+  text: '🔥 New low · $191 (was $204, low was $199)\nDEN → DFW · Mar 14 · UA 414\n3:50 PM → 6:54 PM',
   lines: [
     [
       run('🔥 '),
@@ -150,7 +150,7 @@ export const messagePreview = {
       run(' · '),
       run('$191', { bold: true }),
       run(' '),
-      run('(was $199)', { italic: true }),
+      run('(was $204, low was $199)', { italic: true }),
     ],
     [run('DEN → DFW · Mar 14 · UA 414')],
     [run('3:50 PM → 6:54 PM')],

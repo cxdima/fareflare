@@ -539,11 +539,17 @@ class MonitoringService:
                     break
                 target = self.store.get("target:" + monitor.data["target_id"])
                 assert target is not None
+                idle = target.partition == IDLE
+                # The flight is always written: a worker that still saw the account
+                # suspended must not take it out of the queue after this.
                 writes = [
-                    monitor.update({**monitor.data, "last_sequence": target.data["sequence"]})
+                    monitor.update({**monitor.data, "last_sequence": target.data["sequence"]}),
+                    target.update(
+                        target.data,
+                        partition=COLLECTING if idle else target.partition,
+                        due=self._now() if idle else target.due,
+                    ),
                 ]
-                if target.partition == IDLE:
-                    writes.append(target.update(target.data, partition=COLLECTING, due=self._now()))
                 try:
                     self.store.commit(writes)
                     break
@@ -1306,6 +1312,13 @@ class MonitoringService:
                         if data.get("delivery_tail")
                         else None
                     )
+                    if predecessor and predecessor.data["status"] not in ("sent", "suppressed"):
+                        try:
+                            self.outbox.release(predecessor)
+                        except Conflict:
+                            complete = False
+                            continue
+                        predecessor = self.store.get(predecessor.key)
                     waiting = predecessor is not None and predecessor.data["status"] not in (
                         "sent",
                         "suppressed",
@@ -1315,8 +1328,7 @@ class MonitoringService:
                         waiting = False
                         writes.extend(self.outbox.settle(predecessor, "suppressed"))
                         settled = {"delivery_sequence": predecessor.data["sequence"]}
-                        if predecessor.data["status"] == "pending":
-                            payload["attempts"], due = predecessor.data["attempts"], predecessor.due
+                        payload["attempts"], due = predecessor.data["attempts"], predecessor.due
                     if waiting and predecessor:
                         writes.append(
                             predecessor.update({**predecessor.data, "successor": delivery_id})

@@ -55,6 +55,16 @@ def test_a_target_set_above_the_price_alerts_once(before):
     assert reasons == ["below_price", None]
 
 
+def test_a_target_announced_by_an_older_release_is_not_announced_again():
+    target = AlertPolicy("below_price", 0, 25000)
+    announced = {"price_minor": 24000, "low_minor": 24000, "last_alert_minor": 24000}
+    _, reasons = run(target, announced, [24000, 26000, 24000])
+    assert reasons == [None, None, "below_price"]
+    # It never said so when the target was set above the price.
+    silent = {"price_minor": 24000, "low_minor": 24000, "last_alert_minor": 30000}
+    assert run(target, silent, [24000])[1] == ["below_price"]
+
+
 @given(
     st.lists(st.integers(1, 1000), min_size=1, max_size=40),
     st.integers(0, 300),

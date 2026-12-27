@@ -57,7 +57,7 @@ class TelegramSink:
             return False
         chat = self._recipients.get(delivery["tenant"])
         if chat is None:
-            return False
+            return None
         try:
             now = self._clock()
             message = alert_message(delivery, self._preferences, self._public_url, now=now)

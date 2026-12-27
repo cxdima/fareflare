@@ -32,6 +32,16 @@ def alert_baseline(state: dict, amount: int) -> int:
     return state.get("last_alert_minor", state.get("low_minor", amount))
 
 
+def _announced(state: dict, target: int) -> bool:
+    """Whether an alert has said that the price is at or below this target, and the price
+    has stayed there since."""
+    if "target_reached_minor" in state:
+        return state["target_reached_minor"] == target
+    # State from earlier releases does not name the target. Its last alert at or below
+    # it, with the price still there, is taken for the one that announced it.
+    return max(state.get("last_alert_minor", target + 1), state.get("price_minor", 0)) <= target
+
+
 def evaluate(policy: AlertPolicy, state: dict, amount: int) -> tuple[dict, str | None]:
     """Advance observed state; an alert baseline advances only on a queued event.
 
@@ -53,7 +63,7 @@ def evaluate(policy: AlertPolicy, state: dict, amount: int) -> tuple[dict, str |
             reason = "tracking_started"
         elif amount < low and baseline - amount >= policy.min_drop_minor:
             reason = "new_low"
-    elif reached is not None and state.get("target_reached_minor") != reached:
+    elif reached is not None and not _announced(state, reached):
         reason = "below_price"
     updated = {
         **state,

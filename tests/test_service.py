@@ -275,22 +275,29 @@ def test_the_newest_alert_takes_the_place_of_one_that_could_not_be_sent(service,
     assert service.deliver_due(working) == 1
 
 
-def test_an_alert_given_up_by_an_older_release_no_longer_blocks(service, flight_url, clock):
+@pytest.mark.parametrize("waiting", [0, 1, 3])
+def test_an_alert_given_up_by_an_older_release_no_longer_blocks(
+    service, flight_url, clock, waiting
+):
     monitor = service.create_monitor("alice", flight_url, "request-one")
-    observe(service, monitor, clock)
-    service.process_events()
+    for index in range(waiting + 1):
+        observe(service, monitor, clock, amount=50000 - index * 1000, run=str(index))
+        service.process_events()
+        clock[0] += 900
     stuck = service.store.get("delivery:" + service.list_deliveries("alice")[0]["id"])
     given_up = {**stuck.data, "status": "dead_letter", "attempts": 5}
     service.store.commit([stuck.update(given_up, partition="deliveries_done")])
-    with pytest.raises(NotFound):
-        service.retry_delivery("bob", stuck.data["id"])
-    clock[0] += 900
-    observe(service, monitor, clock, amount=40000, run="drop")
-    service.process_events()
     sink = Mock()
     sink.send.return_value = True
-    assert service.deliver_due(sink) == 1
-    assert sink.send.call_args.args[0]["attempts"] == 0
+    assert service.deliver_due(sink) == 0
+    for amount in (40000, 39000):
+        observe(service, monitor, clock, amount=amount, run=str(amount))
+        assert service.process_events() == 1
+        assert service.deliver_due(sink) == 1
+        assert sink.send.call_args.args[0]["observation"]["amount_minor"] == amount
+        clock[0] += 900
+    statuses = [d["status"] for d in service.list_deliveries("alice")]
+    assert statuses == ["suppressed"] * (waiting + 1) + ["sent"] * 2
 
 
 def test_an_alert_nobody_can_receive_is_not_retried(service, flight_url, clock):
@@ -346,6 +353,11 @@ def test_a_reactivated_account_is_watched_again_and_holds_up_nobody(service, fli
     service.store.commit([target.update(target.data, partition=IDLE)])
     status("active")
     service.resume_account("acct_a")
+    # A worker that read the account before this can no longer take the flight away.
+    seen = service.store.get("target:" + shared["target_id"])
+    service.resume_account("acct_a")
+    with pytest.raises(Conflict):
+        service.store.commit([seen.update(seen.data, partition=IDLE)])
     target = service.store.get("target:" + shared["target_id"])
     assert (target.partition, target.due) == (COLLECTING, clock[0])
     clock[0] += 900

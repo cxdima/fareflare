@@ -4,6 +4,7 @@ import json
 import os
 import pwd
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -300,6 +301,12 @@ def test_suspending_stops_every_way_in_and_reactivating_restores_sign_in(env):
     detail = admin.get(f"/v1/admin/users/{tenant}").json()["account"]
     assert detail["status"] == "suspended" and detail["suspended_reason"] == "Card testing"
 
+    # One that stops halfway can be repeated.
+    resume = env.service.resume_account
+    env.service.resume_account = Mock(side_effect=Conflict("A flight changed; try again"))
+    halfway = admin.post(f"/v1/admin/users/{tenant}/reactivate", headers=csrf, json={})
+    assert halfway.status_code == 409
+    env.service.resume_account = resume
     assert (
         admin.post(f"/v1/admin/users/{tenant}/reactivate", headers=csrf, json={}).status_code == 200
     )

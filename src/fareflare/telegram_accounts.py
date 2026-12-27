@@ -616,13 +616,11 @@ class TelegramConnections:
         return self._cache_reply(claim, private_chat, reply, message_id, scope)
 
     def send(self, delivery: dict) -> bool | None:
-        tenant = delivery.get("tenant")
-        if (
-            delivery.get("webhook_id") is not None
-            or not isinstance(tenant, str)
-            or not tenant.startswith("acct_")
-        ):
+        if delivery.get("webhook_id") is not None:
             return False
+        tenant = delivery.get("tenant")
+        if not isinstance(tenant, str) or not tenant.startswith("acct_"):
+            return None
         try:
             epoch = self.accounts.auth_epoch(tenant)
         except AuthenticationFailed:

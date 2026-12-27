@@ -37,14 +37,31 @@ class DeliveryOutbox:
 
     def replaceable(self, delivery: Document) -> bool:
         """Whether a newer alert may take the place of this one: one for Telegram that
-        has failed and that no worker is sending now."""
+        is being retried and that no worker is sending now."""
         data = delivery.data
         if data.get("webhook_id") is not None:
             return False
         sending = data.get("lease_token") is not None and delivery.due > self._now()
-        return data["status"] == "dead_letter" or (
-            delivery.partition == "deliveries_pending" and data["attempts"] > 0 and not sending
-        )
+        return delivery.partition == "deliveries_pending" and data["attempts"] > 0 and not sending
+
+    def release(self, newest: Document) -> None:
+        """Finish a flight's Telegram alerts that wait for one that will never be sent.
+
+        Earlier releases gave an alert up after five tries, and those after it waited for
+        its owner to retry it.
+        """
+        if newest.data.get("webhook_id") is not None:
+            return
+        head, waiting = newest, []
+        while head is not None and head.partition == "deliveries_waiting":
+            waiting.append(head)
+            head = self.store.get("delivery:" + (head.data.get("predecessor") or ""))
+        if head is None or head.data["status"] == "pending":
+            return
+        given_up = [head] if head.data["status"] == "dead_letter" else []
+        # Newest last: if this stops halfway, the next alert finds the rest again.
+        for alert in [*given_up, *reversed(waiting)]:
+            self.store.commit(self.settle(alert, "suppressed"))
 
     def settle(self, delivery: Document, status: str) -> list[Document]:
         """The writes that finish an alert: it is kept as history for a year."""

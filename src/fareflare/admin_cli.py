@@ -99,6 +99,8 @@ def main(argv: list[str] | None = None) -> int:
             result = accounts.create_admin(
                 args.email, password, args.minutes * 60, reclaim=args.reclaim
             )
+            if result["reclaimed"]:  # It may have been suspended.
+                MonitoringService(store).resume_account(result["account"]["id"])
             verb = "Reclaimed" if result["reclaimed"] else "Created"
             print(f"{verb} admin {result['account']['email']} ({result['account']['id']}).")
             if not args.temporary_password:

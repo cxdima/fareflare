@@ -7,7 +7,7 @@ const recent = { ...observation, observed_at: now - 900 };
 const earlier = { ...observation, amount_minor: 30000, observed_at: now - 1800 };
 const old = { ...observation, amount_minor: 11000, observed_at: now - 8 * 86400 };
 /** The flight tag asks for its own short run with `limit`; the dialog never does. */
-const fromTag = (route: Route) => new URL(route.request().url()).searchParams.has('limit');
+const fromTag = (route: Route) => new URL(route.request().url()).searchParams.get('limit') === '48';
 
 test('history ranges, pagination and CSV all describe the same loaded prices', async ({ page }) => {
   await mock(page);

@@ -23,10 +23,10 @@ class InboxSink:
     def __init__(self, accounts: Accounts):
         self.accounts = accounts
 
-    def send(self, delivery: dict) -> bool:
-        return delivery.get("webhook_id") is None and self.accounts.validate_account_active(
-            delivery.get("tenant", "")
-        )
+    def send(self, delivery: dict) -> bool | None:
+        if delivery.get("webhook_id") is not None:
+            return False
+        return self.accounts.validate_account_active(delivery.get("tenant", "")) or None
 
 
 @dataclass(frozen=True)
