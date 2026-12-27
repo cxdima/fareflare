@@ -204,7 +204,7 @@ try:
     expect(
         "a new account's alert is three lines with a $ price",
         status == 200
-        and body["text"].startswith("\U0001f525 New low \u00b7 $191 (was $199)")
+        and body["text"].startswith("\U0001f525 New low \u00b7 $191 (was $204, low was $199)")
         and "USD" not in body["text"]
         and len(body["lines"]) == 3,
         f"{status} {body.get('text') if body else ''}",
