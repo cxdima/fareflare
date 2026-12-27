@@ -101,6 +101,7 @@ Notable changes to Fareflare. The format follows
   never checked again, and one it shared could hold up the alerts of every account.
 - **A target above today's price alerts.** It stayed silent until the price had first been
   above it. A new or changed target now alerts once at the next price at or below it.
+  A target already met when upgrading from an earlier release is announced once more.
 - **A minimum drop counts from the first price.** A slide in steps smaller than the minimum
   could go unnoticed when no alert had been queued before it.
 - **Clearer alerts.** A new low says what the price was just before, and the old low when

@@ -75,14 +75,11 @@ def test_state_from_an_older_release_starts_from_its_last_price():
     assert run(AlertPolicy(), old, [26400, 20000])[1] == [None, "price_drop"]
 
 
-def test_a_target_announced_by_an_older_release_is_not_announced_again():
-    target = AlertPolicy("below_price", 0, 25000)
-    announced = {"price_minor": 24000, "low_minor": 24000, "last_alert_minor": 24000}
-    _, reasons = run(target, announced, [24000, 26000, 24000])
-    assert reasons == [None, None, "below_price"]
-    # It never said so when the target was set above the price.
-    silent = {"price_minor": 24000, "low_minor": 24000, "last_alert_minor": 30000}
-    assert run(target, silent, [24000])[1] == ["below_price"]
+def test_a_target_set_on_state_from_an_older_release_alerts_once():
+    # Its last alert was for a new low, which says nothing about a target.
+    old = {"price_minor": 24000, "low_minor": 24000, "last_alert_minor": 24000}
+    _, reasons = run(AlertPolicy("below_price", 0, 25000), old, [24000, 24000, 26000, 24000])
+    assert reasons == ["below_price", None, None, "below_price"]
 
 
 @given(

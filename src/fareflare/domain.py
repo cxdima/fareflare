@@ -41,23 +41,13 @@ def recent_high(state: dict, amount: int) -> int:
     return max(state.get("high_minor", state.get("price_minor", amount)), amount)
 
 
-def _announced(state: dict, target: int) -> bool:
-    """Whether an alert has said that the price is at or below this target, and the price
-    has stayed there since."""
-    if "target_reached_minor" in state:
-        return state["target_reached_minor"] == target
-    # State from earlier releases does not name the target. Its last alert at or below
-    # it, with the price still there, is taken for the one that announced it.
-    return max(state.get("last_alert_minor", target + 1), state.get("price_minor", 0)) <= target
-
-
 def evaluate(policy: AlertPolicy, state: dict, amount: int) -> tuple[dict, str | None]:
     """Advance observed state; an alert baseline advances only on a queued event.
 
     Small successive new lows accumulate against the last queued alert. A target alerts
     once when the price is at or below it, and again after a price above it or a change
-    of target. Without a target, a big drop alerts even when it is no new low. A durable outbox is responsible for delivery; a provider failure never
-    calls this rule.
+    of target. Without a target, a big drop alerts even when it is no new low.
+    A durable outbox is responsible for delivery; a provider failure never calls this rule.
     """
     if type(amount) is not int or amount <= 0:
         raise ValueError("Price must be a positive integer in minor units")
@@ -81,7 +71,7 @@ def evaluate(policy: AlertPolicy, state: dict, amount: int) -> tuple[dict, str |
             and drop >= policy.min_drop_minor
         ):
             reason = "price_drop"
-    elif reached is not None and not _announced(state, reached):
+    elif reached is not None and state.get("target_reached_minor") != reached:
         reason = "below_price"
     updated = {
         **state,
