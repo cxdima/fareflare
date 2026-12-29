@@ -1,6 +1,6 @@
 # Fareflare API and browser-worker runtime dependencies.
-boto3==1.45.5
-fastapi==0.168.3
+boto3==1.45.6
+fastapi==0.168.4
 httpx==0.29.0
 mcp==2.4.0
 protobuf==7.37.1
