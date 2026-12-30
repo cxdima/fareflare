@@ -606,6 +606,8 @@ class TelegramBot:
                 single_line(latest[name]) for name in ("fare_name", "fare_note") if latest.get(name)
             ):
                 lines.append("Fare: " + fare)
+            if latest.get("fare_note"):
+                lines.append("No alerts for this price: your link leaves Basic out.")
         else:
             lines.append(
                 "Waiting for the first price check."

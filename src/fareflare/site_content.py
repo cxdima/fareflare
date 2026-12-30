@@ -213,7 +213,7 @@ def public_pages(config: ProductConfig) -> tuple[Page, ...]:
                     "Compare the same thing",
                     (
                         "Look at the currency, passenger count, fare name, and whether the displayed amount is the trip total. Two offers with different baggage or ticket conditions are not interchangeable just because their headline prices look close.",
-                        f"Skiplagged’s search gives a flight’s cheapest economy ticket, whichever kind that is. If your link leaves Basic fares out, such a price is marked “{MAY_BE_BASIC}”, and it is compared only with other prices marked the same way.",
+                        f"Skiplagged’s search gives a flight’s cheapest economy ticket, whichever kind that is. If your link leaves Basic fares out, such a price is marked “{MAY_BE_BASIC}”, it is compared only with other prices marked the same way, and it never sends an alert. To be alerted about the cheapest ticket of any kind, add the flight with a link that includes Basic.",
                         "The supported route-search mode excludes Basic fares. That is one explicit selection rule, not a claim that every included fare has the same baggage, change, or refund terms. Read the airline’s actual conditions before booking.",
                     ),
                     bullets=(

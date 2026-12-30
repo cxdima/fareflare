@@ -57,7 +57,7 @@ The five alerts open the same way, so they can be told apart at a glance: `✈�
 Two things change what a price means, so every alert says them when they apply, whatever the switches say:
 
 - **An older price.** An alert that arrives ten minutes or more after its price was read says when that was (`Price from 11/06/2026 8:00 AM UTC`). It can be late, or the price source can have answered the check with a price it read earlier.
-- **Another kind of fare.** A price that may be for a Basic fare when your link leaves those out says so (`$191 · may be Basic`).
+- **Another kind of fare.** A price that may be for a Basic fare when your link leaves those out says so (`$191 · may be Basic`). It is shown in lists and never sends an alert.
 
 Custom wording can place both itself, with `{late_note}` and `{fare_note}`. Wording without them gets them as a last line. A price for more than one traveller says so beside the amount in the built-in styles (`$382 for 2 adults`).
 
@@ -85,7 +85,7 @@ The preview beside the settings is rendered by the service with the settings as 
 | One-way trip | One flight with its times. |
 | Round trip for two | A return flight and a price for two adults: the `↩` line and `for 2 adults`. |
 | Times not known yet | A flight before its first successful check: no times anywhere. |
-| Price that may be Basic | A price that may be for a Basic fare: `may be Basic` in an alert, and a `*` in the flight list. |
+| Price that may be Basic | A price that may be for a Basic fare: a `*` in the flight list. Such a price no longer sends an alert; the alert sample shows how one sent earlier looked. |
 | Older price | A price read 25 minutes before the alert, which adds the `Price from …` line. |
 
 The sample trip leaves sixteen weeks after the preview is made, so its dates are always ahead. With your own wording, the preview also remarks when a message does not show the price, or does not show which flight it is about. A remark is a note, not an error: the wording can be saved as it is.

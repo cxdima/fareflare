@@ -139,7 +139,8 @@ class Reading:
     # One entry per direction of the priced itinerary, or None when not verified.
     schedule: tuple[SliceTimes, ...] | None = None
     # One of FARE_NOTES when this may not be the kind of fare the link asks for: shown
-    # with the price, which is only ever compared with prices that carry the same note.
+    # with the price, which is only ever compared with prices that carry the same note and
+    # never sends an alert.
     fare_note: str | None = None
     # When the source read the price, if it says so. It can be well before the check: a
     # source answers a search it has made recently with the prices it read then.

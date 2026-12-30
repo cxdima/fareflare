@@ -1259,8 +1259,13 @@ class MonitoringService:
                     and endpoint.data["tenant"] == data["tenant"]
                     and endpoint.data["status"] == "active"
                 )
+                # A price with a note may be for a ticket the link leaves out. It is shown,
+                # and nobody is alerted about a ticket they did not ask for.
                 queue_alert = bool(
-                    reason and destination_ready and not self.notifications_muted(data)
+                    reason
+                    and note is None
+                    and destination_ready
+                    and not self.notifications_muted(data)
                 )
                 if reason and not queue_alert:
                     # Nobody was told, so the next alert is still measured from before.

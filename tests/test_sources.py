@@ -19,6 +19,7 @@ from fareflare.contracts import (
     CollectionFailure,
     Reading,
 )
+from fareflare.domain import AlertPolicy
 from fareflare.health import record_run, status_report
 from fareflare.links import import_link
 from fareflare.skiplagged import SEARCH_SECONDS, SkiplaggedFares
@@ -769,42 +770,52 @@ def alerts(service, tenant="alice"):
     ]
 
 
-def test_a_cheaper_kind_of_fare_is_never_called_a_drop(service, clock, run, fares, browser):
+def test_a_fare_the_link_leaves_out_is_shown_and_never_alerts(service, clock, run, fares, browser):
     monitor = service.create_monitor("alice", without_basic(ONE_WAY), "no-basic")
     fares.amount, fares.note = NOT_LISTED, MAY_BE_BASIC
     run()
     assert alerts(service) == [("tracking_started", 24200, None)]
-    # Skiplagged lists it now, at a price that may be a Basic fare's: tracking starts
-    # over with that price instead of announcing that the flight got cheaper.
+    # Skiplagged lists it now, at a price that may be a Basic fare's.
     fares.amount = 19200
     started = clock[0]
     run(after=ASK_AGAIN_SECONDS)
-    assert alerts(service)[1:] == [("tracking_started", 19200, None)]
+    assert len(alerts(service)) == 1
     view = service.get_monitor("alice", monitor["id"])
     assert view["latest"]["fare_note"] == MAY_BE_BASIC and view["low_minor"] == 19200
     # Each kind has a low of its own since its own first price.
     assert view["low_since"] == started + ASK_AGAIN_SECONDS
-    fares.amount = 18900
-    run(after=CHECK_INTERVAL_SECONDS)
-    assert alerts(service)[2:] == [("new_low", 18900, 19200)]
+    # Neither a new low of its kind nor a big drop is news about the ticket asked for.
+    for fares.amount in (18900, 26000, 19000):
+        run(after=CHECK_INTERVAL_SECONDS)
+    assert len(alerts(service)) == 1
+    assert service.get_monitor("alice", monitor["id"])["low_minor"] == 18900
     # Back to Google: its price is compared with its own low, not with the Basic one.
     fares.amount = NOT_LISTED
     for _ in range(3):
         run(after=CHECK_INTERVAL_SECONDS)
     view = service.get_monitor("alice", monitor["id"])
     assert view["latest"]["amount_minor"] == 24200 and view["low_minor"] == 24200
-    assert view["latest"]["fare_note"] is None and len(alerts(service)) == 3
+    assert view["latest"]["fare_note"] is None and len(alerts(service)) == 1
     assert view["low_since"] == started
     browser.amount = 23900
     run(after=GOOGLE.interval_seconds)
-    assert alerts(service)[3:] == [("new_low", 23900, 24200)]
+    assert alerts(service)[1:] == [("new_low", 23900, 24200)]
     # And the other low is still known when Skiplagged lists the flight again.
-    fares.amount = 18900
+    fares.amount = 19000
     run(after=ASK_AGAIN_SECONDS)
-    assert len(alerts(service)) == 4
-    fares.amount = 18800
+    assert service.get_monitor("alice", monitor["id"])["low_minor"] == 18900
+
+
+def test_a_target_is_not_reached_by_a_fare_the_link_leaves_out(service, run, fares):
+    policy = AlertPolicy("below_price", 0, 20000)
+    service.create_monitor("alice", without_basic(ONE_WAY), "no-basic", policy)
+    fares.note = MAY_BE_BASIC
+    run()
+    assert alerts(service) == []
+    # The same amount for the ticket the link asks for is news.
+    fares.note = None
     run(after=CHECK_INTERVAL_SECONDS)
-    assert alerts(service)[4:] == [("new_low", 18800, 18900)]
+    assert [reason for reason, *_ in alerts(service)] == ["below_price"]
 
 
 def test_a_price_is_never_called_low_next_to_one_of_the_other_kind(

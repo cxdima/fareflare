@@ -135,6 +135,7 @@ def test_a_price_that_may_be_for_a_basic_fare_says_so_wherever_it_is_shown(
 
     record(24200, None)
     assert "Basic" not in _call(native_bot, "/flights").text
+    assert "No alerts" not in _detail(native_bot, monitor).text
     record(19900, MAY_BE_BASIC)
     record(19200, MAY_BE_BASIC)
     listing = _call(native_bot, "/flights").text
@@ -143,6 +144,7 @@ def test_a_price_that_may_be_for_a_basic_fare_says_so_wherever_it_is_shown(
     )
     detail = _detail(native_bot, monitor)
     assert "Fare: may be Basic" in detail.text
+    assert "No alerts for this price: your link leaves Basic out." in detail.text
     prices = _press(native_bot, detail, "Recent prices").text
     assert prices.count("may be Basic") == 2 and "$192 · may be Basic · " in prices
     # The regular fare is in the list too, so no one price is the lowest of its kind.

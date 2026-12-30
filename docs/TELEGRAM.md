@@ -55,7 +55,7 @@ recorded price is marked `🔥 at the low`; otherwise the line shows that low:
 ```
 
 A price that may be for a Basic fare when your link leaves those out has a `*` after it,
-and the last line says what that means: `* may be Basic`.
+and the last line says what that means: `* may be Basic`. Such a price never sends an alert.
 
 With two or more flights, **Sort by price** puts the cheapest flight of each route
 and day first, and **Sort by departure** returns to the earliest. The choice is saved
@@ -122,7 +122,7 @@ followed by the route, day, flight and its times. The detailed style adds the
 airline, flight length, fare and the time of the price in your saved time zone;
 without a saved zone, Telegram uses UTC. An alert that arrives ten minutes or more
 after its price was read says when that was, in either style. A price that may be for a
-Basic fare, when the link leaves those out, says `may be Basic`.
+Basic fare, when the link leaves those out, sends no alert.
 Validated flight and dashboard links appear as buttons, without long URLs or
 internal IDs in the message body. The website preview uses sample data and
 noninteractive button labels; it does not send messages.

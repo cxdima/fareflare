@@ -168,6 +168,12 @@
                   : 'Alert on a new low or big drop'
               }}
             </p>
+            @if (monitor.latest?.fare_note) {
+              <p class="ticket-rule">
+                <i class="bi bi-bell-slash" aria-hidden="true"></i>
+                No alerts for this price: your link leaves Basic out
+              </p>
+            }
           </div>
           <div class="ticket-price">
             @if (monitor.latest) {

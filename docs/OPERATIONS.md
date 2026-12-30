@@ -363,11 +363,10 @@ What its prices are:
 
 - **The flight's cheapest economy ticket.** That is a Basic fare when one is on sale, and
   the answer does not say which it is. When the link leaves Basic fares out, the price
-  carries the note `may be Basic`. A flight can move between the two sources, so each
-  monitor keeps one low for prices with the note and one for prices without it. A new-low
-  alert announces the first price of either kind as `Now tracking`, never as a drop. Each
-  kind reaches a target price on its own, and one with the note is announced as `Target
-  may be reached`.
+  carries the note `may be Basic`: it is shown, and never sends an alert. Such a flight
+  alerts only when Google Flights prices it. A flight can move between the two sources, so each
+  monitor keeps one low for prices with the note and one for prices without it. The
+  first price without the note is announced as `Now tracking`, never as a drop.
 - **As a rule, read for the check.** Skiplagged keeps one answer for a route, a day and a
   number of travelers, whatever the airline. It gives that answer again to everyone who
   asks, until nobody has asked for five minutes. Measured on December 24, 2026: a search

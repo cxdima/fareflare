@@ -80,7 +80,7 @@ that kind as `low_since`. Both are `null` until its first price is recorded.
 for each direction (`departs`, `arrives` as 24-hour `HH:MM`, `arrival_day_offset`,
 `duration_minutes`), or is `null` when they could not be read with certainty.
 `observation.fare_note` is `may be Basic` when the link leaves Basic fares out and the
-price may be for one; compare only prices with the same note. `observation.priced_at` is
+price may be for one. Such a price sends no alert. Compare only prices with the same note. `observation.priced_at` is
 when the source read the price, if it says so. It can be well before `observed_at`.
 The `webhook-id`, `webhook-timestamp`, and `webhook-signature` headers follow
 [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md).

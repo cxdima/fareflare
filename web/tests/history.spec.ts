@@ -73,6 +73,9 @@ test('a price that may be for a Basic fare says so and is compared only with its
   await page.route('**/history**', (route) => route.fulfill({ json: { items } }));
   await page.goto('/app');
   await expect(page.locator('.ticket-price')).toContainText('1 adult, Economy, may be Basic');
+  await expect(
+    page.getByText('No alerts for this price: your link leaves Basic out'),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Price history' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('Down $7.00 (3.5%) from the first price shown')).toBeVisible();

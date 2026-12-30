@@ -53,7 +53,7 @@ Only a quote matching the complete target becomes an observation. A selected
 round-trip total must cover both directions. A two-adult total is read directly,
 not calculated by multiplying a one-adult price. Basic Economy and a fare excluding
 Basic are different comparisons: Skiplagged's price for a flight whose link excludes
-Basic carries the note `may be Basic`, and each monitor keeps a separate low for prices
+Basic carries the note `may be Basic` and never alerts, and each monitor keeps a separate low for prices
 with that note and without it. Prices use integer minor units with an explicit
 currency; JPY does not use the same scale as USD.
 

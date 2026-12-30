@@ -22,11 +22,15 @@ Notable changes to Fareflare. The format follows
   Southwest's. The admin panel names the source of each flight, and
   `fareflare.cli quote --source` asks one of them about a link.
 - **A price that may be for a Basic fare says so.** Skiplagged gives a flight's cheapest
-  economy ticket. When the link leaves Basic fares out, alerts in any wording, the flight
+  economy ticket. When the link leaves Basic fares out, the flight
   list, the dashboard and exports say `may be Basic` (`observation.fare_note` in the API and
   webhooks, `{fare_note}` in message templates). Such prices are compared only with each
   other and have a low of their own, so a cheaper kind of ticket is never announced as a
   price drop. `low_since` in the API says when the low shown began.
+- **No alerts about a Basic ticket you left out.** When a link leaves Basic fares out, a price
+  that `may be Basic` is shown and never sends an alert. The bot and the dashboard say so.
+  Only a price known to leave Basic out alerts, and those come from Google Flights. For
+  alerts on the cheapest ticket of any kind, add the flight with a link that includes Basic.
 - **How old a price is.** A source can answer a check with a price it read earlier. When
   that was ten minutes or more before the check, the flight and its price history show both
   times and an alert says `Price from` with the time the price was read
